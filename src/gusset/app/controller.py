@@ -24,7 +24,7 @@ from ..service import ProjectService, ServiceError
 from ..taskdiff import TASK_ID
 from ..tasks import DISPATCH_TOOLS, PROJECT_TOOLS, TASK_TOOLS, TaskError, TaskManager, is_mutating
 from .flyin import parse_way
-from .incoming import USE_TOOLS, WAY_TOOLS, change_words, named_in, needs_way, way_keys
+from .incoming import USE_TOOLS, WAY_TOOLS, change_words, group_contents, join_group, named_in, needs_way, way_keys
 from .scene import items_from_results, prepare_scene
 
 AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "dfm", "export", "materials",
@@ -388,7 +388,8 @@ class AppController(QObject):
                                    "agent for a new task.")
             tasks.sandbox(owner)  # built once here if the task was restored from a previous session
         try:
-            return pads.write(owner, args.get("title") or "", args.get("views"))
+            return pads.write(owner, args.get("title") or "", args.get("views"),
+                              groups=tasks.join_groups(owner) if owner != MAIN else [])
         except ScratchpadError as exc:
             raise ServiceError(str(exc)) from exc
 
@@ -447,16 +448,17 @@ class AppController(QObject):
             self.resultsReady.emit(event)
 
     @contextmanager
-    def _defer_results(self):
+    def _defer_results(self, *, last_only: bool = False):
         """A placing tool's solves run before it returns the joint names for comes_from. Keep this call's
-        scenes off the preview until the direction is saved. Other workers keep publishing independently."""
+        scenes off the preview until directions and group words are saved. For grouped calls a catalog build
+        before the new instance exists must not play its own arrival. Other workers publish independently."""
         pending = []
         token = self._pending_results.set(pending)
         try:
             yield
         finally:
             self._pending_results.reset(token)
-            for event in pending:  # include the restored scene when a tool rolls back
+            for event in (pending[-1:] if last_only else pending):  # include the restored scene when a tool rolls back
                 self._publish_results(event)
 
     def _on_bridge(self, kind: str, payload: dict[str, Any]) -> None:
@@ -556,6 +558,8 @@ class AppController(QObject):
         title = args.pop("title", None) if tool in USE_TOOLS else None
         # the way the part a joint places comes in, from the agent's understanding of it (app/flyin.py parse_way)
         comes_from = args.pop("comes_from", None) if tool in WAY_TOOLS else None
+        intent = args.pop("intent", None) if tool in WAY_TOOLS | USE_TOOLS else None
+        together = args.pop("together", None) if tool in WAY_TOOLS | USE_TOOLS else None
         self.toolCalled.emit(tool)
         service = self.project_service
         if service is None:
@@ -595,7 +599,7 @@ class AppController(QObject):
                         "name (\"Lead screw end bearing\"), and `use`, what it does in this design (\"holds the lead "
                         "screw's free end so it spins true\"). The user watches each part join the assembly with them. "
                         "Call it again with both.")
-                if comes_from is None and needs_way(tool, args):  # decided with Faraz on 2026-12-10
+                if comes_from in (None, "", []) and needs_way(tool, args):  # decided with Faraz on 2026-12-10
                     raise ServiceError(
                         f"{tool} needs `comes_from`: the way the part it places or moves comes in as the user watches "
                         "it join, a world direction [x, y, z] from its place toward where it comes from, or \"+x\", "
@@ -604,18 +608,29 @@ class AppController(QObject):
                         "from outside the face; a shaft from the end it slides in from). Call it again with it.")
                 try:
                     way = parse_way(comes_from)
+                    group = None
+                    if tool == "add_component" and int(args.get("count", 1)) > 1 and together is None:
+                        raise ValueError("For repeated instances give `intent` and `together` with every instance name.")
+                    if needs_way(tool, args) or together is not None:
+                        group = join_group(tool, args, intent, together, service.assembly, tasks.join_groups(tid))
                 except ValueError as exc:
                     raise ServiceError(str(exc)) from exc
                 try:
-                    with self._defer_results() if way is not None else nullcontext():
+                    with self._defer_results(last_only=bool(together)) if way or group or title else nullcontext():
                         out = self._call_service(tool, args, service, agent=mine)
                         if tid and way is not None:
                             tasks.note_way(tid, way_keys(tool, args, out), way)
+                        if tid and (use or title):
+                            tasks.note_use(tid, named_in(args, out), str(use or ""), str(title or ""))
+                        if tid and group and not group["parts"] and out.get("placed"):
+                            placed = out["placed"]
+                            group.update(parts=[placed], mates={placed: (out.get("joint") or {}).get("target", "")})
+                        if tid and group and group["parts"]:
+                            contents = group_contents(group["parts"], service.assembly or {}, tasks.uses(tid))
+                            tasks.note_group(tid, dict(group, contents=contents))
                 finally:
                     tasks.note_drawn(tid)
                 if tid:
-                    if use or title:
-                        tasks.note_use(tid, named_in(args, out), str(use or ""), str(title or ""))
                     self._report(self.agentChanged, tid, change_words(tool, args, out))
                 return out
         return self._call_service(tool, args, service, agent=mine)

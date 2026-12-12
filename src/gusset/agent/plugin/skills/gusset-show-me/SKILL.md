@@ -23,6 +23,9 @@ the main agent's go when it writes others or the user starts a new chat.
 
 ## Show me's
 
+Use one view per assembly group. Give its shared intent as the label and list the members in `parts`.
+A task view naming one member also frames the rest of its group. Keep unrelated jobs in separate views.
+
 A Show me is a point of interest that explains one thing. Each one is a blue **Show me** pill in your conversation
 and in the list beside the viewport. A click flies the camera in to it as to one change of a diff (close, iso to a
 face of what it names; Gusset picks the view), turns the parts in its way see-through (a staged change keeps its

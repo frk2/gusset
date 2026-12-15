@@ -3,6 +3,7 @@ panel under it, agent panel docked right."""
 
 from __future__ import annotations
 
+import re
 import tomllib
 from collections.abc import Callable
 from html import escape as html_escape
@@ -84,16 +85,19 @@ from .settings import (
     saved_agent_options,
 )
 from .task_panel import TasksPanel, task_parts
-from .theme import CURRENT, ERROR, MUTE, ON_ACCENT, SETTING_DARK, Theme, qss
+from .theme import CURRENT, ERROR, MUTE, ON_ACCENT, SETTING_DARK, Theme, desktop_text_size, qss
 from .turns import next_turn
 from .viewport import MARKS, OCCViewerWidget
 
 STYLE_TEMPLATE = """
 QMainWindow, QWidget { background: $window; color: $text; font-size: 13px; }
+QWidget[smallText="true"], QLabel#selectionHint, QWidget#viewBar QLabel, QToolButton#showMe { font-size: 11px; }
+QLabel#statusBadge { font-size: 10px; }
 QToolBar { background: $chrome; border: 0; border-bottom: 1px solid $border; spacing: 3px; padding: 5px; }
 QToolBar QWidget#brandLockup, QToolBar QLabel { background: transparent; }
 QToolBar QLabel#brand { color: $brand; letter-spacing: 1px; font-weight: 700; }
 QToolBar::separator { width: 1px; margin: 4px 6px; background: $border; }
+QToolBar QToolButton#qt_toolbar_ext_button { padding: 0; }
 QToolBar QToolButton:disabled { color: $disabled; }
 QToolButton { border: 1px solid transparent; border-radius: ${radius}px; padding: 3px 8px; background: transparent; }
 QToolButton:hover { border-color: $border; background: $surface; }
@@ -218,15 +222,18 @@ QTabBar::tab:selected { border-top: 2px solid $accent; }
 """
 
 
-def style_sheet(theme: Theme | None = None) -> str:
+def style_sheet(theme: Theme | None = None, text_size: float = 13) -> str:
     theme = theme or CURRENT
     out = qss(STYLE_TEMPLATE, theme) + qss(DIFF_STYLE, theme)
     if theme.family == "ubuntu":
         out += qss(UBUNTU_TEMPLATE, theme)
-    return out
+    # The sheet's sizes are relative to its 13px body. Always start from the template, so rounding
+    # a small label on one key press cannot change the next step or the reset.
+    return re.sub(r"font-size: (\d+)px", lambda m: f"font-size: {round(int(m[1]) * text_size / 13)}px", out)
 
 
 STYLE = style_sheet()
+SETTING_ZOOM = "interface/zoom"
 SETTING_COSMETICS = "view/cosmetics"  # the view bar's Cosmetics toggle (weld beads, threads)
 SETTING_ANNOTATIONS = "view/annotations"  # the view bar's Dimensions toggle (dimensions, constraints)
 # the selection row with nothing selected (the row keeps its height: the viewport under it never resizes with a pick)
@@ -327,7 +334,10 @@ class MainWindow(QMainWindow):
     def __init__(self, controller: AppController | None = None):
         super().__init__()
         self.setWindowTitle(f"Gusset {runtime.VERSION}")
-        self.setStyleSheet(STYLE)
+        self.desktop_size = desktop_text_size()
+        zoom = app_settings().value(SETTING_ZOOM, 100, type=int)
+        self.interface_zoom = zoom if zoom in range(80, 201, 10) else 100
+        self.setStyleSheet(style_sheet(text_size=self.desktop_size * self.interface_zoom / 100))
         self.resize(1480, 900)
         self.controller = controller or AppController(self)
         self.pair: dict[str, Any] | None = None  # two references selected: what the selection bar relates (constrain.py)
@@ -398,7 +408,7 @@ class MainWindow(QMainWindow):
         # times as the GL window resized (150 ms on llvmpipe).
         self.selection_hint = QLabel(SELECTION_HINT)
         self.selection_hint.setObjectName("selectionHint")
-        self.selection_hint.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        self.selection_hint.setStyleSheet(f"color:{MUTE}")
         # cut off in a narrow window rather than widen it: its width is not the window's minimum
         self.selection_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         sel_layout.addWidget(self.selection_hint)
@@ -488,7 +498,7 @@ class MainWindow(QMainWindow):
             panel.on_screen = False
             dock.visibilityChanged.connect(panel.set_on_screen)
         QTimer.singleShot(0, self._unelide_dock_tabs)
-        self.resizeDocks([self.tree_dock, self.agent_dock], [260, 380], Qt.Orientation.Horizontal)
+        self.resizeDocks([self.tree_dock, self.agent_dock], [self._tree_width(), 380], Qt.Orientation.Horizontal)
         self.setAcceptDrops(True)  # STEP files dropped anywhere on the window are imported
 
         self._build_toolbar()
@@ -677,11 +687,44 @@ class MainWindow(QMainWindow):
         self.addDockWidget(area, dock)
         return dock
 
+    def _tree_width(self) -> int:
+        # Leave the thumbnail and eye column alone. The name and details need room to grow.
+        return 260 + max(0, round(self.desktop_size * self.interface_zoom / 100) - 13) * 14
+
+    def _zoom_interface(self, step: int) -> None:
+        zoom = max(80, min(200, self.interface_zoom + step)) if step else 100
+        if zoom == self.interface_zoom:
+            return
+        tree_extra = self.tree_dock.width() - self._tree_width()
+        self.interface_zoom = zoom
+        settings = app_settings()
+        if zoom == 100:
+            settings.remove(SETTING_ZOOM)
+        else:
+            settings.setValue(SETTING_ZOOM, zoom)
+        self.zoom_menu.setTitle(f"Interface size ({zoom}%)")
+        self.setStyleSheet(style_sheet(text_size=self.desktop_size * zoom / 100))
+        self.resizeDocks([self.tree_dock], [max(200, self._tree_width() + tree_extra)], Qt.Orientation.Horizontal)
+        self._size_toolbar()
+        self.tree.refit_text()
+        if self.tasks_panel.on_screen:
+            self.tasks_panel.list.fit_rows()
+        self.agent.chips.refit()
+        self.selection_label.setMinimumWidth(self.selection_label.fontMetrics().horizontalAdvance("99 selected") + 16)
+        self.view_bar.fit(self.view_bar.width())
+        self._sync_selection_row()
+        self.selection_bar.fit()
+        self.statusBar().showMessage(f"Interface size  {zoom}%", 1800)
+
+    def _size_toolbar(self) -> None:
+        side = round(18 * self.interface_zoom / 100)
+        self.main_toolbar.setIconSize(QSize(side, side))
+
     def _build_toolbar(self) -> None:
-        bar = QToolBar("Main")
+        self.main_toolbar = bar = QToolBar("Main")
         bar.setObjectName("mainToolbar")
         bar.setMovable(False)
-        bar.setIconSize(QSize(18, 18))
+        self._size_toolbar()
         bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.addToolBar(bar)
         brand = QWidget(objectName="brandLockup")
@@ -797,6 +840,16 @@ class MainWindow(QMainWindow):
         self.act_dark.setToolTip("Dark or light panels and viewport (from the next start)")
         self.act_dark.toggled.connect(self._save_dark_mode)
         settings_menu.addAction(self.act_dark)
+        self.zoom_menu = settings_menu.addMenu(action_icon("text_size"), f"Interface size ({self.interface_zoom}%)")
+        # Do not also bind Ctrl+Shift+=. On a US keyboard xcb would then match Ctrl++ twice.
+        for label, icon, step, keys in (
+            ("Larger", "larger", 10, ["Ctrl++", "Ctrl+=", "Ctrl+Shift++"]),
+            ("Smaller", "smaller", -10, ["Ctrl+-"]),
+            ("Reset to desktop size", "reset_size", 0, ["Ctrl+0"]),
+        ):
+            action = self.zoom_menu.addAction(action_icon(icon), label)
+            action.setShortcuts([QKeySequence(key) for key in keys])
+            action.triggered.connect(lambda _checked=False, delta=step: self._zoom_interface(delta))
         settings_menu.addSeparator()
         self.act_quick_dispatch = QAction("Quick main agent", self, checkable=True)
         self.act_quick_dispatch.setObjectName("quickDispatch")
@@ -858,7 +911,7 @@ class MainWindow(QMainWindow):
             layout.addWidget(btn)
             self.filter_buttons[kind] = btn
         self.selection_label = QLabel("")
-        self.selection_label.setStyleSheet(f"color:{MUTE}; font-size:11px; padding-left:8px")
+        self.selection_label.setStyleSheet(f"color:{MUTE}; padding-left:8px")
         self.selection_label.setMinimumWidth(self.selection_label.fontMetrics().horizontalAdvance("99 selected") + 16)
         layout.addWidget(self.selection_label)
         clear = pill("Clear", "clear", checkable=False)
@@ -2710,8 +2763,8 @@ class MainWindow(QMainWindow):
         self.status_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.status_badge.setStyleSheet(
             f"background: {ERROR}; color: {ON_ACCENT}; border-radius: 7px; padding: 0 4px;"
-            " font-size: 10px; font-weight: bold;")
-        self.status_badge.setFixedHeight(14)
+            " font-weight: bold;")
+        self.status_badge.setMinimumHeight(14)
         self.status_badge.setMinimumWidth(14)
         self.status_badge.setToolTip("Errors since you last opened the Status tab")
         self.bottom_tabs.tabBar().setTabButton(index, QTabBar.ButtonPosition.RightSide, self.status_badge)

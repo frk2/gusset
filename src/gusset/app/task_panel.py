@@ -168,7 +168,7 @@ class TaskRow(QWidget):
         if parts:
             bits.append(", ".join(parts[:4]) + (f" +{len(parts) - 4}" if len(parts) > 4 else ""))
         badge = "REVERT" if is_revert else STATUS_TEXT.get(status, status).upper()
-        meta = QLabel(f'<span style="color:{color}; font-size:10px; font-weight:700; letter-spacing:0.7px">'
+        meta = QLabel(f'<span style="color:{color}; font-size:small; font-weight:700; letter-spacing:0.7px">'
                       f"{html.escape(badge)}</span>&nbsp; "
                       f'<span style="color:{MUTE}">{html.escape(" · ".join(b for b in bits if b))}</span>',
                       objectName="taskRowMeta")

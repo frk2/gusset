@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import subprocess
 import sys
 from functools import cache
 
@@ -78,6 +80,32 @@ def prepare_qt_platform() -> None:
 
     if QCoreApplication.instance() is None:
         QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+
+
+def xwayland_screen_scales() -> str:
+    """On Hyprland with unscaled XWayland, xcb sees physical pixels at 96 dpi.
+    Let Qt scale each output by name. Else leave the desktop and Qt in charge.
+    """
+    if not (sys.platform.startswith("linux") and os.environ.get("WAYLAND_DISPLAY")
+            and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+            and os.environ.get("QT_QPA_PLATFORM", "").split(":")[0] == "xcb"):
+        return ""
+    if any(key in os.environ for key in ("QT_SCALE_FACTOR", "QT_SCREEN_SCALE_FACTORS", "QT_AUTO_SCREEN_SCALE_FACTOR",
+                                         "QT_ENABLE_HIGHDPI_SCALING", "QT_FONT_DPI")):
+        return ""
+    from .runtime import external_env
+
+    def query(*args):
+        return json.loads(subprocess.check_output(
+            ["hyprctl", "-j", *args], env=external_env(), stderr=subprocess.DEVNULL, timeout=0.5))
+
+    try:
+        option = query("getoption", "xwayland:force_zero_scaling")
+        if not (option.get("bool") or option.get("int")):
+            return ""
+        return ";".join(f"{m['name']}={float(m['scale'])}" for m in query("monitors") if float(m["scale"]) > 1)
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
+        return ""  # older Hyprland, no hyprctl, or the compositor did not answer
 
 
 def set_app_identity() -> None:

@@ -124,7 +124,8 @@ def section_label(text: str) -> QLabel:
     lab = QLabel(text)
     lab.setObjectName("sectionLabel")
     lab.setWordWrap(True)  # wide fonts and a narrow dock: wrap at the " · "
-    lab.setStyleSheet(f"color:{MUTE}; font-size:10px; letter-spacing:1px; font-weight:600; padding-top:8px")
+    lab.setProperty("smallText", True)
+    lab.setStyleSheet(f"color:{MUTE}; letter-spacing:1px; font-weight:600; padding-top:8px")
     return lab
 
 
@@ -417,7 +418,8 @@ class ResultRow(QFrame):
                               f"\"{result['order_as']['search']}\"")
         self.family = QLabel(html.escape(result["family_title"]))
         self.family.setWordWrap(True)  # the row reflows down to the panel's narrowest width
-        self.family.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        self.family.setProperty("smallText", True)
+        self.family.setStyleSheet(f"color:{MUTE}")
         outer.addWidget(self.title)
         outer.addLayout(row)
         row.addWidget(self.family, 1)
@@ -478,7 +480,7 @@ class DropZone(QFrame):
                            f"QFrame#dropZone[hover=\"true\"] {{ background:{ACCENT_SOFT}; }} QLabel {{ background:transparent; }}")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 8, 10, 8)
-        lab = QLabel("Drop a STEP here, or Gusset picks it up from Downloads.<br><span style='font-size:11px'>"
+        lab = QLabel("Drop a STEP here, or Gusset picks it up from Downloads.<br><span style='font-size:small'>"
                      "It asks for the part number and stores it in this project only.</span>")
         lab.setTextFormat(Qt.TextFormat.RichText)
         lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -581,11 +583,13 @@ class ImportDialog(QDialog):
         base = prefill.get("name") or (f"{guess_vendor}_{guess_pn}" if guess_pn and guess_vendor else description)
         self.name = QLineEdit(prefill.get("name") or self._free(_slug(base), keep=bool(prefill.get("name"))))
         self.url = QLabel()
-        self.url.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        self.url.setProperty("smallText", True)
+        self.url.setStyleSheet(f"color:{MUTE}")
         self.url.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.note = QLabel()
         self.note.setWordWrap(True)
-        self.note.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        self.note.setProperty("smallText", True)
+        self.note.setStyleSheet(f"color:{MUTE}")
         form.addRow("Vendor", self.vendor)
         form.addRow("Vendor name", self.vendor_name)
         form.addRow("Part number", self.part_number)
@@ -606,7 +610,8 @@ class ImportDialog(QDialog):
         self.rebuild.setChecked(rebuild)
         self.rebuild_note = QLabel(objectName="importRebuildNote")
         self.rebuild_note.setWordWrap(True)
-        self.rebuild_note.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        self.rebuild_note.setProperty("smallText", True)
+        self.rebuild_note.setStyleSheet(f"color:{MUTE}")
         if on_rebuild is not None:
             self.rebuild.toggled.connect(on_rebuild)  # the user's choice is the next import's default
         outer.addWidget(self.rebuild)
@@ -744,11 +749,13 @@ class VendorSection(QWidget):
         self.api_status = QLabel()
         self.api_status.setObjectName(f"apiStatus_{vendor.id}")
         self.api_status.setWordWrap(True)
-        self.api_status.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        self.api_status.setProperty("smallText", True)
+        self.api_status.setStyleSheet(f"color:{MUTE}")
         api.addWidget(self.api_status, 1)
         self.settings_button = QPushButton("Settings…")
         self.settings_button.setFlat(True)
-        self.settings_button.setStyleSheet(f"QPushButton {{ color:{ACCENT}; padding:0; border:0; font-size:11px; }}")
+        self.settings_button.setProperty("smallText", True)
+        self.settings_button.setStyleSheet(f"QPushButton {{ color:{ACCENT}; padding:0; border:0; }}")
         self.settings_button.clicked.connect(lambda: self.settingsRequested.emit(vendor.id))
         api.addWidget(self.settings_button)
         self.api_row = QWidget()
@@ -780,7 +787,7 @@ class VendorSection(QWidget):
         self.result_rows: list[QFrame] = []
         self.message = QLabel()
         self.message.setWordWrap(True)
-        self.message.setStyleSheet("font-size:11px")
+        self.message.setProperty("smallText", True)
         self.message.hide()
         lay.addWidget(self.message)
         self.refresh(wait=False, read=read)
@@ -836,7 +843,7 @@ class VendorSection(QWidget):
             self.fetchRequested.emit(self.vendor.id, pn)
 
     def show_message(self, text: str, error: bool = False) -> None:
-        self.message.setStyleSheet(f"font-size:11px; color:{ERROR if error else OK}")
+        self.message.setStyleSheet(f"color:{ERROR if error else OK}")
         self.message.setText(text)
         self.message.setVisible(bool(text))
 
@@ -899,7 +906,8 @@ class HitRow(QFrame):
         self.detail = QLabel(" · ".join(b for b in bits if b)[:200])
         self.detail.setTextFormat(Qt.TextFormat.PlainText)
         self.detail.setWordWrap(True)
-        self.detail.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        self.detail.setProperty("smallText", True)
+        self.detail.setStyleSheet(f"color:{MUTE}")
         row.addWidget(self.detail, 1)
         self.open = QPushButton("Open ↗")
         self.open.setObjectName("hitOpen")
@@ -953,7 +961,8 @@ class CatalogGroup(QWidget):
         self.status.setTextFormat(Qt.TextFormat.RichText)  # its texts are escaped HTML
         self.status.setObjectName(f"catalogStatus_{cat.id}")
         self.status.setWordWrap(True)
-        self.status.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        self.status.setProperty("smallText", True)
+        self.status.setStyleSheet(f"color:{MUTE}")
         top.addWidget(self.status, 1)
         self.search_button = QPushButton("Search", self)  # parented before setVisible: never a window of its own
         self.search_button.setObjectName(f"catalogSearch_{cat.id}")
@@ -1034,8 +1043,9 @@ class CatalogGroup(QWidget):
             chip.setCheckable(True)
             chip.setChecked(bool(picked) and title.lower() == picked.lower())
             chip.setToolTip(f"Show {title}" + (f" ({count:,} parts)" if count else ""))
+            chip.setProperty("smallText", True)
             chip.setStyleSheet(f"QPushButton#familyChip {{ border:1px solid {BORDER_SOFT}; border-radius:9px; "
-                               f"padding:1px 8px; font-size:11px; }} QPushButton#familyChip:checked {{ "
+                               f"padding:1px 8px; }} QPushButton#familyChip:checked {{ "
                                f"border-color:{ACCENT}; background:{ACCENT_TINT}; }}")
             chip.clicked.connect(lambda _=False, t=title: self.familyRequested.emit(self.cat.id, t))
             self.families_box.addWidget(chip)
@@ -1051,8 +1061,9 @@ class CatalogGroup(QWidget):
         chip.setCheckable(not more)
         chip.setChecked(checked)
         style = "dashed" if more else "solid"
+        chip.setProperty("smallText", True)
         chip.setStyleSheet(f"QPushButton#{name} {{ border:1px {style} {BORDER_SOFT}; border-radius:9px; padding:1px 8px; "
-                           f"font-size:11px; }} QPushButton#{name}:checked {{ border-color:{ACCENT}; "
+                           f"}} QPushButton#{name}:checked {{ border-color:{ACCENT}; "
                            f"background:{ACCENT_TINT}; }}" + (f" QPushButton#{name} {{ color:{MUTE}; }}" if more else ""))
         return chip
 
@@ -1127,7 +1138,8 @@ class CatalogGroup(QWidget):
             label.setWordWrap(True)
             label.setFixedWidth(84)
             label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
-            label.setStyleSheet(f"color:{MUTE}; font-size:11px; padding-top:2px")
+            label.setProperty("smallText", True)
+            label.setStyleSheet(f"color:{MUTE}; padding-top:2px")
             line.addWidget(label, 0, Qt.AlignmentFlag.AlignTop)
             area = QWidget()
             flow = FlowLayout(area, spacing=4)
@@ -1231,7 +1243,8 @@ class CatalogGroup(QWidget):
         self.running = False
         self.ticker.stop()
         self.search_button.setText("Search")
-        self.status.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        self.status.setProperty("smallText", True)
+        self.status.setStyleSheet(f"color:{MUTE}")
         self.status.setText(html.escape(text))  # plain text in, escaped here
         self.status.setVisible(bool(text))
 
@@ -1250,14 +1263,14 @@ class CatalogGroup(QWidget):
         import time
 
         secs = int(time.monotonic() - self.started)
-        self.status.setStyleSheet(f"color:{ACCENT}; font-size:11px")
+        self.status.setStyleSheet(f"color:{ACCENT}")
         self.status.setText(f"⟳ {html.escape(_breakable(self.activity))} · {secs} s")
         self.status.setVisible(True)
 
     def set_error(self, text: str) -> None:
         self.clear()
         self.set_idle("")
-        self.status.setStyleSheet(f"color:{ERROR}; font-size:11px")
+        self.status.setStyleSheet(f"color:{ERROR}")
         self.status.setText(html.escape(text))
         self.status.setVisible(True)
 
@@ -1356,7 +1369,8 @@ class ComponentsPanel(QWidget):
         self.target = QLabel()
         self.target.setObjectName("dropTarget")
         self.target.setWordWrap(True)
-        self.target.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        self.target.setProperty("smallText", True)
+        self.target.setStyleSheet(f"color:{MUTE}")
         outer.addWidget(self.target)
 
         body = QWidget()
@@ -1382,7 +1396,8 @@ class ComponentsPanel(QWidget):
         self.empty = QLabel()  # above the results: what the search found, or why not
         self.empty.setObjectName("catalogEmpty")
         self.empty.setWordWrap(True)
-        self.empty.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        self.empty.setProperty("smallText", True)
+        self.empty.setStyleSheet(f"color:{MUTE}")
         lay.addWidget(self.empty)
         self.results_box = QVBoxLayout()
         self.results_box.setSpacing(0)
@@ -1390,7 +1405,8 @@ class ComponentsPanel(QWidget):
         self.order = QLabel()
         self.order.setObjectName("orderAs")
         self.order.setWordWrap(True)
-        self.order.setStyleSheet(f"color:{MUTE}; font-size:11px; padding:2px 0 6px 0")
+        self.order.setProperty("smallText", True)
+        self.order.setStyleSheet(f"color:{MUTE}; padding:2px 0 6px 0")
         lay.addWidget(self.order)
 
         self.catalog_groups: dict[str, CatalogGroup] = {}  # every catalog but the built-in one, by id
@@ -1424,7 +1440,7 @@ class ComponentsPanel(QWidget):
         self.watch.setObjectName("watchDownloads")
         self.watch.setToolTip("Offer each new STEP file that appears in your Downloads folder; nothing is imported "
                               "without asking")
-        self.watch.setStyleSheet("font-size:11px")
+        self.watch.setProperty("smallText", True)
         lay.addWidget(self.watch)
         self.offer = QFrame()
         self.offer.setObjectName("downloadOffer")
@@ -1451,12 +1467,14 @@ class ComponentsPanel(QWidget):
         lay.addLayout(self.project_box)
         self.project_empty = QLabel("No imported STEP or vendor components yet.")
         self.project_empty.setWordWrap(True)
-        self.project_empty.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        self.project_empty.setProperty("smallText", True)
+        self.project_empty.setStyleSheet(f"color:{MUTE}")
         lay.addWidget(self.project_empty)
         self.library_message = QLabel()
         self.library_message.setObjectName("libraryMessage")
         self.library_message.setWordWrap(True)
-        self.library_message.setStyleSheet(f"font-size:11px; color:{ERROR}")
+        self.library_message.setProperty("smallText", True)
+        self.library_message.setStyleSheet(f"color:{ERROR}")
         self.library_message.hide()
         lay.addWidget(self.library_message)
 
@@ -1467,7 +1485,8 @@ class ComponentsPanel(QWidget):
         lay.addLayout(self.library_box)
         self.library_empty = QLabel()
         self.library_empty.setWordWrap(True)
-        self.library_empty.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        self.library_empty.setProperty("smallText", True)
+        self.library_empty.setStyleSheet(f"color:{MUTE}")
         lay.addWidget(self.library_empty)
         self.body.addStretch(1)
         self.order_default = list(self.sections)
@@ -1976,7 +1995,7 @@ class ComponentsPanel(QWidget):
         self.relayout()
 
     def show_library_message(self, text: str, error: bool = True) -> None:
-        self.library_message.setStyleSheet(f"font-size:11px; color:{ERROR if error else OK}")
+        self.library_message.setStyleSheet(f"color:{ERROR if error else OK}")
         self.library_message.setText(text)
         self.library_message.setVisible(bool(text))
         self.relayout()

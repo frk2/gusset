@@ -183,7 +183,8 @@ class SelectionBar(QFrame):
         self.dimension: dict[str, Any] | None = None  # the distance or angle being typed
         self.used: set[str] = set()
         self.why = QLabel()
-        self.why.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        self.why.setProperty("smallText", True)
+        self.why.setStyleSheet(f"color:{MUTE}")
         layout.addWidget(self.why, 1)
         self.mate_chip = _MateChip()
         self.mate_chip.setObjectName("mateChip")
@@ -489,8 +490,8 @@ class VariantCard(QFrame):
         badge = QLabel(self.letter)
         badge.setObjectName("variantLetter")
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        badge.setFixedSize(26, 26)
-        badge.setStyleSheet(f"background:{color}; color:white; border-radius:13px; font-weight:700; font-size:13px")
+        badge.setMinimumSize(26, 26)
+        badge.setStyleSheet(f"background:{color}; color:white; border-radius:13px; font-weight:700")
         row.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
         body = QVBoxLayout()
         body.setSpacing(1)
@@ -504,12 +505,11 @@ class VariantCard(QFrame):
         self.desc = QLabel(html.escape(desc))
         self.desc.setTextFormat(Qt.TextFormat.RichText)
         self.desc.setWordWrap(True)
-        self.desc.setStyleSheet("font-size:12px")
         body.addWidget(self.desc)
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.RichText)
         self.status.setWordWrap(True)
-        self.status.setStyleSheet("font-size:11px")
+        self.status.setProperty("smallText", True)
         body.addWidget(self.status)
         row.addLayout(body, 1)
         right = QVBoxLayout()
@@ -519,7 +519,8 @@ class VariantCard(QFrame):
         self.flex = QLabel(_fmt_flex(variant.get("flex_mm"), variant.get("flex_case")))
         self.flex.setToolTip(_cases_tip(variant))
         self.flex.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.flex.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        self.flex.setProperty("smallText", True)
+        self.flex.setStyleSheet(f"color:{MUTE}")
         self.apply = QPushButton("Use")
         self.apply.setObjectName("applyButton")
         self.apply.setStyleSheet(f"QPushButton {{ border:1px solid {ACCENT}; color:{ACCENT}; background:{SURFACE}; border-radius:5px;"
@@ -647,7 +648,7 @@ class VariantCards(QFrame):
         load = (ctx.get("load") or {}).get("force")
         self.title.setText(
             f"<b>Bridge</b> {html.escape(', '.join(ctx.get('supported', [])))} → {html.escape(str(ctx.get('support')))}"
-            f'<span style="color:{MUTE}; font-size:11px"> · gap {pair.get("gap", "?")} mm'
+            f'<span style="color:{MUTE}; font-size:small"> · gap {pair.get("gap", "?")} mm'
             + (f" · worst flex under {load:g} N down or sideways (FE estimate)" if load else "") + "</span>")
         for v in proposal["variants"]:
             card = VariantCard(v)

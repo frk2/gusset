@@ -135,8 +135,18 @@ class MessageBox(QPlainTextEdit):
         self.textChanged.connect(self._fit)
         self._fit()
 
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange:
+            self._fit()
+
     def _fit(self) -> None:
         lines = max(1, min(self.MAX_LINES, int(self.document().size().height())))  # wrapped lines (plain text)
+        if self.document().isEmpty() and self.viewport().width() > 0:
+            # Qt wraps the placeholder too, but it is not in the document's line count.
+            width = max(1, self.viewport().width() - int(2 * self.document().documentMargin()))
+            bounds = self.fontMetrics().boundingRect(0, 0, width, 0, Qt.TextFlag.TextWordWrap, self.placeholderText())
+            lines = 2 if bounds.height() > self.fontMetrics().height() else 1
         frame = 2 * (self.frameWidth() + int(self.document().documentMargin())) + 4
         self.setFixedHeight(lines * self.fontMetrics().lineSpacing() + frame)
 
@@ -427,6 +437,7 @@ class AgentPanel(QWidget):
         self.back.clicked.connect(lambda: self.show_conversation(DISPATCHER))
         self.crumb = QLabel("", objectName="agentCrumb")
         self.crumb.setTextFormat(Qt.TextFormat.RichText)
+        self.crumb.setWordWrap(True)
         self.scratchpads: set[str] = set()  # the conversations whose agent wrote its Show me's ("" the main agent's)
         self.diff_shown: str | None = None  # the conversation whose diff (or the main agent's Show me's) is showing
         # each conversation's Show me's that no longer apply to the model (id: why): their pills are gray
@@ -674,8 +685,8 @@ class AgentPanel(QWidget):
             parts = ", ".join(e["name"] for e in ((t.get("revisions") or [{}])[-1].get("parts") or []))
             rows.append(f'<tr><td><a href="task:chat:{html.escape(t["id"])}" style="color:{ACCENT}; '
                         f'text-decoration:none"><b>{html.escape(t["id"])}</b> {html.escape(t["title"])}</a><br>'
-                        f'<span style="color:{color}; font-size:11px">{html.escape(state)}</span>'
-                        f'<span style="color:{MUTE}; font-size:11px">{" · " + html.escape(parts) if parts else ""}'
+                        f'<span style="color:{color}; font-size:small">{html.escape(state)}</span>'
+                        f'<span style="color:{MUTE}; font-size:small">{" · " + html.escape(parts) if parts else ""}'
                         "</span></td></tr>")
         if not rows:
             return ""
@@ -1059,7 +1070,7 @@ class AgentPanel(QWidget):
                     for label in ([markup_label(e["markup"])] if e.get("markup") else [])
                     + [topology.label(r) for r in e.get("refs", [])]
                 )
-                who = (f'<span style="color:{MUTE}; font-size:11px">{html.escape(e["from"])}</span><br>'
+                who = (f'<span style="color:{MUTE}; font-size:small">{html.escape(e["from"])}</span><br>'
                        if e.get("from") else "")
                 parts.append(
                     f'<table width="100%" cellpadding="7" style="background:{CHROME}; margin-top:8px"><tr><td>'
@@ -1081,7 +1092,7 @@ class AgentPanel(QWidget):
             elif role == "error":
                 parts.append(f'<div style="color:{ERROR}; margin-top:6px">{html.escape(text).replace(chr(10), "<br>")}</div>')
             else:
-                parts.append(f'<div style="color:{MUTE}; font-size:11px; margin-top:4px">{html.escape(text)}</div>')
+                parts.append(f'<div style="color:{MUTE}; font-size:small; margin-top:4px">{html.escape(text)}</div>')
         bar = self.transcript.verticalScrollBar()
         at_tail = force_tail or (follow_tail and bar.value() == bar.maximum())
         scroll = bar.value()
@@ -1123,7 +1134,7 @@ class AgentPanel(QWidget):
         failed = sum(e.get("result") == "error" for e in tools)
         errors = f' <span style="color:{ERROR}">· {failed} failed</span>' if failed else ""
         return (
-            f'<p style="font-size:11px; margin-top:4px; margin-bottom:4px">'
+            f'<p style="font-size:small; margin-top:4px; margin-bottom:4px">'
             f'<a href="{first["tool_link"]}" style="color:{ACCENT}; text-decoration:none">{arrow} {label}</a>'
             f'{errors}</p>'
             + ("".join(self._tool_html(e) for e in tools) if expanded else "")
@@ -1137,7 +1148,7 @@ class AgentPanel(QWidget):
             preview = html.escape(e["detail"]).replace("\n", "<br>")
             detail = f'<br><span style="color:{ERROR if result == "error" else MUTE}">{preview}</span>'
         return (
-            f'<p style="color:{MUTE}; font-family:monospace; font-size:11px; '
+            f'<p style="color:{MUTE}; font-family:monospace; font-size:small; '
             f'margin-top:4px; margin-bottom:4px; margin-left:12px">'
             f'<span style="color:{color}">{mark}</span> {html.escape(e["text"])}{detail}</p>'
         )
@@ -1151,7 +1162,7 @@ class AgentPanel(QWidget):
                          for v in e.get("views") or [])
         views = f'<br>{views}' if views else ""
         if not self.has_scratchpad(self.current):  # its Show me's still show on the project, or are gray
-            return (f'<div style="color:{MUTE}; font-size:11px; margin-top:6px">▣ {what}: '
+            return (f'<div style="color:{MUTE}; font-size:small; margin-top:6px">▣ {what}: '
                     f'{html.escape(e.get("title") or "")} (released){views}</div>')
         return (f'<table width="100%" cellpadding="7" style="background:{SURFACE_ALT}; border:1px solid {BORDER};'
                 f' margin-top:8px"><tr><td><b>▣ {what} updated</b><br>'

@@ -256,14 +256,14 @@ def maker_html(m: dict[str, Any]) -> str:
     verb = "replaces your maker" if m.get("replaces") else "new manufacturer"
     out = [f'<p style="margin-top:8px"><b>{_esc(m.get("name", m.get("id")))}</b> <span style="color:{MUTE}">{verb}'
            f' · <code>{_esc(m.get("id"))}</code></span></p>',
-           f'<p style="font-size:11px">{_esc(" · ".join(facts))}</p>']
+           f'<p style="font-size:small">{_esc(" · ".join(facts))}</p>']
     if stock:
-        out.append(f'<p style="font-size:11px">Stock: {_esc(stock)}</p>')
+        out.append(f'<p style="font-size:small">Stock: {_esc(stock)}</p>')
     srcs = m.get("sources") or []
     if srcs:
-        out.append(f'<p style="color:{MUTE}; font-size:11px">From: ' + ", ".join(
+        out.append(f'<p style="color:{MUTE}; font-size:small">From: ' + ", ".join(
             f'<a href="{_esc(u)}">{_esc(u)}</a>' for u in srcs) + "</p>")
-    out.append(f'<p style="color:{MUTE}; font-size:11px">Approve saves it for you: every project can use it '
+    out.append(f'<p style="color:{MUTE}; font-size:small">Approve saves it for you: every project can use it '
                "(Settings → Manufacturers removes it).</p>")
     return "".join(out)
 
@@ -282,13 +282,13 @@ def skill_html(s: dict[str, Any]) -> str:
     instructions in full, or the lines a change takes out and puts in. Approved, it is the user's in every
     project."""
     action = s.get("action", "add")
-    pre = ('<pre style="font-size:11px; margin:4px 0; white-space:pre-wrap; background:{bg}">{text}</pre>')
+    pre = ('<pre style="font-size:small; margin:4px 0; white-space:pre-wrap; background:{bg}">{text}</pre>')
     out = [f'<p style="margin-top:8px"><b>{SKILL_TITLE.get(action, "Skill")}: {_esc(s.get("name"))}</b> '
            f'<span style="color:{MUTE}">{SKILL_VERB.get(action, "")} · <code>{_esc(s.get("skill"))}</code></span></p>']
     if s.get("description"):
-        out.append(f'<p style="font-size:11px">{_esc(s["description"])}</p>')
+        out.append(f'<p style="font-size:small">{_esc(s["description"])}</p>')
     if s.get("old_description"):
-        out.append(f'<p style="color:{MUTE}; font-size:11px">Was: {_esc(s["old_description"])}</p>')
+        out.append(f'<p style="color:{MUTE}; font-size:small">Was: {_esc(s["old_description"])}</p>')
     if action == "add":
         out.append(pre.format(bg=SURFACE, text=_esc(s.get("body", ""))))
     elif action == "change":
@@ -297,7 +297,7 @@ def skill_html(s: dict[str, Any]) -> str:
             colour = DIFF_ADDED_CSS if line.startswith("+") else DIFF_REMOVED_CSS if line.startswith("-") else MUTE
             lines.append(f'<span style="color:{colour}">{_esc(line)}</span>')
         out.append(pre.format(bg=SURFACE, text="\n".join(lines) or _esc("(the instructions are unchanged)")))
-    out.append(f'<p style="color:{MUTE}; font-size:11px">{SKILL_FOOT.get(action, "")}</p>')
+    out.append(f'<p style="color:{MUTE}; font-size:small">{SKILL_FOOT.get(action, "")}</p>')
     return "".join(out)
 
 
@@ -342,7 +342,7 @@ def _joins_html(rev: dict[str, Any]) -> str:
         rows.append("<b>Joined</b> · " + "; ".join(held))
     if loose:
         rows.append(f'<span style="color:{WARN}"><b>Not joined yet</b> · {", ".join(loose)}</span>')
-    return f'<p style="font-size:11px; margin-top:4px">{"<br>".join(rows)}</p>' if rows else ""
+    return f'<p style="font-size:small; margin-top:4px">{"<br>".join(rows)}</p>' if rows else ""
 
 
 def _why(e: dict[str, Any], by_number: dict[int, dict[str, Any]]) -> str:
@@ -380,8 +380,8 @@ def brief_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, width:
         pill = pill_html(f"task:showme:{ref}", "Show me")
         rows.append(
             f'<tr><td valign="top" width="{thumb + 4}">{img}</td><td valign="top"><b>{_esc(e["name"])}</b> '
-            f'<span style="color:{MUTE}; font-size:11px">{status}</span> {pill}<br>{line}{dfm}'
-            + (f'<br><span style="color:{MUTE}; font-size:11px">{_esc(why)}</span>' if why else "") + "</td></tr>")
+            f'<span style="color:{MUTE}; font-size:small">{status}</span> {pill}<br>{line}{dfm}'
+            + (f'<br><span style="color:{MUTE}; font-size:small">{_esc(why)}</span>' if why else "") + "</td></tr>")
     out = []
     if rows:
         out.append('<table cellspacing="0" cellpadding="2" width="100%">' + "".join(rows) + "</table>")
@@ -397,7 +397,7 @@ def brief_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, width:
     if errors:
         first = errors[0]
         more = f" (+{len(errors) - 1} more)" if len(errors) > 1 else ""
-        out.append(f'<p style="color:{ERROR}; font-size:11px"><b>Cannot be approved yet</b>: '
+        out.append(f'<p style="color:{ERROR}; font-size:small"><b>Cannot be approved yet</b>: '
                    f'{_esc(first["part"])}: {_esc(first.get("message") or first.get("rule") or "")}{more}. '
                    "Its agent's part cards show the fixes.</p>")
     seen = set()
@@ -407,18 +407,18 @@ def brief_html(task: dict[str, Any], rev: dict[str, Any], task_dir: Path, width:
             continue
         seen.add(key)
         worst = max(float(x.get("measured") or 0) for x in rev["allowed"] if tuple(x["components"]) == key)
-        out.append(f'<p style="color:{WARN}; font-size:11px">⚠ Overlap of {_esc(key[0])} and {_esc(key[1])} '
+        out.append(f'<p style="color:{WARN}; font-size:small">⚠ Overlap of {_esc(key[0])} and {_esc(key[1])} '
                    f"allowed by you ({worst:.2f} mm³)</p>")
     checks = rev.get("checks") or {}
     loose = len(checks.get("undescribed") or []) + len(checks.get("unexplained") or [])
     if rev.get("auto") or loose:
-        out.append(f'<p style="color:{WARN}; font-size:11px">{_pin("!", WARN)} Some changes have no note from the '
+        out.append(f'<p style="color:{WARN}; font-size:small">{_pin("!", WARN)} Some changes have no note from the '
                    "agent: the Diff shows them.</p>")
     if checks.get("marks_open"):
-        out.append(f'<p style="color:{WARN}; font-size:11px">Your markup regions not addressed: '
+        out.append(f'<p style="color:{WARN}; font-size:small">Your markup regions not addressed: '
                    f'{_esc(", ".join(checks["marks_open"]))}</p>')
     if rev.get("render_error"):
-        out.append(f'<p style="color:{WARN}; font-size:11px">No pictures: {_esc(rev["render_error"])}</p>')
+        out.append(f'<p style="color:{WARN}; font-size:small">No pictures: {_esc(rev["render_error"])}</p>')
     fb = rev.get("feedback")
     if fb:
         out.append(feedback_html(fb, task_dir, width))
@@ -485,16 +485,16 @@ def task_card_html(task: dict[str, Any], task_dir: Path, width: int = 340, busy:
     else:
         body.append(brief_html(task, rev, task_dir, width))
         if status in ("open", "proposed", "blocked", "changes"):
-            body.append(f'<p style="color:{MUTE}; font-size:11px">Nothing in the project has changed yet.</p>')
+            body.append(f'<p style="color:{MUTE}; font-size:small">Nothing in the project has changed yet.</p>')
         if history and len(revs) > 1:
-            body.append(f'<p style="color:{MUTE}; font-size:11px">' + "<br>".join(
+            body.append(f'<p style="color:{MUTE}; font-size:small">' + "<br>".join(
                 f"Revision {r['rev']} · {_esc(r['when'][11:16])} · {_esc(r['title'])}" for r in reversed(revs[:-1]))
                 + "</p>")
     if task.get("versions"):
         vers = " · ".join(f"{_esc(name)} " + (f"v{a} → v{b or '–'}" if a else f"v{b}") + " "
                           + link("diff", task["id"] + "/" + name, "diff" if a else "view")
                           for name, (a, b) in task["versions"].items())
-        body.append(f'<p style="font-size:11px"><b>Versions</b>: {vers}</p>')
+        body.append(f'<p style="font-size:small"><b>Versions</b>: {vers}</p>')
     if task.get("error"):
         body.append(f'<p style="color:{ERROR}">{_esc(task["error"])}</p>')
     footer = ""
@@ -577,11 +577,11 @@ def part_card_html(task: dict[str, Any], card: dict[str, Any], task_dir: Path, w
            f'<td style="background:{ACCENT_TINT}; border-top:3px solid {NOTICE_BORDER}; '
            f'border-bottom:1px solid {NOTICE_BORDER}; {edge}">'
            f'<b>{_esc(card["part"])}</b> '
-           f'<span style="color:{MUTE}; font-size:11px">needs a change to be made</span>']
+           f'<span style="color:{MUTE}; font-size:small">needs a change to be made</span>']
     if card.get("problem"):
         out.append(f"<br>{_esc(card['problem'])}")
     for f in card.get("findings") or []:
-        out.append(f'<br><span style="color:{ERROR}; font-size:11px">✗ {_esc(f.get("rule") or "")} · '
+        out.append(f'<br><span style="color:{ERROR}; font-size:small">✗ {_esc(f.get("rule") or "")} · '
                    f'{_esc(f.get("message", ""))}</span>')
     out.append(f'</td></tr><tr><td style="background:{SURFACE}; border-bottom:5px solid {BORDER}; {edge}">')
     for k, o in enumerate(card["options"]):
@@ -604,12 +604,12 @@ def part_card_html(task: dict[str, Any], card: dict[str, Any], task_dir: Path, w
         actions = [buttons(ref, acts)] if acts else []
         if (o.get("diff") or {}).get("after"):
             actions.append(pill_html(f"task:optdiff:{ref}", "Show me"))  # the option's changes in the viewport
-        heading = (f'<b>{chr(65 + k)} · {_esc(o["label"])}</b> <span style="font-size:11px">'
+        heading = (f'<b>{chr(65 + k)} · {_esc(o["label"])}</b> <span style="font-size:small">'
                    f'{_option_state(o)}{tag}</span>')
         notes = [_esc(x) for x in lines]
         if caption:
             notes.append(caption)
-        details = [f'<span style="color:{MUTE}; font-size:11px">{"<br>".join(notes)}</span>'] if notes else []
+        details = [f'<span style="color:{MUTE}; font-size:small">{"<br>".join(notes)}</span>'] if notes else []
         controls = [" ".join(actions)] if actions else []
         if len(pictures) == 1 and card_width >= 340:
             # Use the space beside the close-up for details and controls in wider conversations.
@@ -641,7 +641,7 @@ def position_card_html(task: dict[str, Any], card: dict[str, Any], width: int, *
            f'border-collapse:collapse"><tr><td style="background:{ACCENT_TINT}; border-top:3px solid {NOTICE_BORDER}; '
            f'border-bottom:5px solid {BORDER}; {edge}">'
            f'<b>Place {_esc(card["component"])} by position?</b><br>'
-           f'<span style="color:{MUTE}; font-size:11px">{ANCHOR_HTML} fixed {_esc(where)}: no joint, 0 DOF. A joint is better '
+           f'<span style="color:{MUTE}; font-size:small">{ANCHOR_HTML} fixed {_esc(where)}: no joint, 0 DOF. A joint is better '
            f'once something can hold it.</span>']
     if card.get("why"):
         out.append(f"<br>{_esc(card['why'])}")
@@ -654,7 +654,7 @@ def position_card_html(task: dict[str, Any], card: dict[str, Any], width: int, *
         acts = [("position_joint", "Use a joint instead"), ("position_allow", "Allow: fix in place")]
         ref = f"{task['id']}/{card['component']}"
         out.append("<br>" + buttons(ref, acts) if not busy else
-                   f'<br><span style="color:{MUTE}; font-size:11px">Answer when the agent\'s turn ends</span>')
+                   f'<br><span style="color:{MUTE}; font-size:small">Answer when the agent\'s turn ends</span>')
     out.append("</td></tr></table>")
     return "".join(out)
 
@@ -672,10 +672,10 @@ def interference_card_html(task: dict[str, Any], card: dict[str, Any], width: in
            f'border-collapse:collapse"><tr><td style="background:{ACCENT_TINT}; border-top:3px solid {NOTICE_BORDER}; '
            f'border-bottom:5px solid {BORDER}; {edge}">'
            f'<b>Allow {_esc(a)} and {_esc(b)} to overlap?</b><br>'
-           f'<span style="color:{MUTE}; font-size:11px">Up to {float(card["volume"]):.2f} mm³. Allowed, it stops '
+           f'<span style="color:{MUTE}; font-size:small">Up to {float(card["volume"]):.2f} mm³. Allowed, it stops '
            "blocking this task and shows as ⚠ allowed; a bigger overlap or another pair still blocks.</span>"]
     for found in card.get("found") or []:
-        out.append(f'<br><span style="color:{MUTE}; font-size:11px">{_esc(found)}</span>')
+        out.append(f'<br><span style="color:{MUTE}; font-size:small">{_esc(found)}</span>')
     if card.get("why"):
         out.append(f"<br>{_esc(card['why'])}")
     answer = card.get("answer")
@@ -687,7 +687,7 @@ def interference_card_html(task: dict[str, Any], card: dict[str, Any], width: in
         acts = [("overlap_fix", "Fix the overlap"), ("overlap_allow", "Allow this overlap")]
         ref = f"{task['id']}/{card['pair']}"
         out.append("<br>" + buttons(ref, acts) if not busy else
-                   f'<br><span style="color:{MUTE}; font-size:11px">Answer when the agent\'s turn ends</span>')
+                   f'<br><span style="color:{MUTE}; font-size:small">Answer when the agent\'s turn ends</span>')
     out.append("</td></tr></table>")
     return "".join(out)
 
@@ -709,11 +709,11 @@ def modify_card_html(task: dict[str, Any], card: dict[str, Any], width: int, *,
     for c in card.get("changes") or []:
         out.append(f"<br>&nbsp;&nbsp;· {_esc(c)}")
     if card.get("why"):
-        out.append(f'<br><span style="color:{MUTE}; font-size:11px">Why: {_esc(card["why"])}</span>')
+        out.append(f'<br><span style="color:{MUTE}; font-size:small">Why: {_esc(card["why"])}</span>')
     if card.get("tried"):
-        out.append(f'<br><span style="color:{MUTE}; font-size:11px">Tried first: {_esc("; ".join(card["tried"]))}'
+        out.append(f'<br><span style="color:{MUTE}; font-size:small">Tried first: {_esc("; ".join(card["tried"]))}'
                    "</span>")
-    out.append(f'<br><span style="color:{MUTE}; font-size:11px">Costs a purchase plus a machining job.</span>')
+    out.append(f'<br><span style="color:{MUTE}; font-size:small">Costs a purchase plus a machining job.</span>')
     answer = card.get("answer")
     if answer == "allow":
         out.append(f'<br><span style="color:{OK}">✓ You allowed it</span>')
@@ -723,7 +723,7 @@ def modify_card_html(task: dict[str, Any], card: dict[str, Any], width: int, *,
         acts = [("modify_other", "Find another way"), ("modify_allow", "Allow: modify it")]
         ref = f"{task['id']}/{card['component']}"
         out.append("<br>" + buttons(ref, acts) if not busy else
-                   f'<br><span style="color:{MUTE}; font-size:11px">Answer when the agent\'s turn ends</span>')
+                   f'<br><span style="color:{MUTE}; font-size:small">Answer when the agent\'s turn ends</span>')
     out.append("</td></tr></table>")
     return "".join(out)
 
@@ -762,11 +762,11 @@ def ready_card_html(task: dict[str, Any], card: dict[str, Any], task_dir: Path, 
             act = ""
             if switch and buttons and open_ and not busy:
                 act = " " + buttons(f"{task['id']}/{r['part']}/{switch[0]}", [("geometry", switch[1])])
-            geometry = f'<br><span style="font-size:11px">{geometry_html(g, links=False)}</span>{act}'
+            geometry = f'<br><span style="font-size:small">{geometry_html(g, links=False)}</span>{act}'
         rows.append(f'<tr><td valign="top" width="{thumb + 4}">{img}</td><td valign="top"><b>{_esc(r["part"])}</b><br>'
-                    f'<span style="color:{MUTE}; font-size:11px">{_esc(" · ".join(x for x in facts if x))}</span>'
+                    f'<span style="color:{MUTE}; font-size:small">{_esc(" · ".join(x for x in facts if x))}</span>'
                     f'{geometry}<br>' + " ".join(chips) + "</td></tr>")
     return (f'<table width="100%" cellspacing="0" cellpadding="6" style="margin-top:8px; border:1px solid {BORDER}; '
-            f'border-left:3px solid {OK}"><tr><td><b>Ready as drawn</b> <span style="color:{MUTE}; font-size:11px">'
+            f'border-left:3px solid {OK}"><tr><td><b>Ready as drawn</b> <span style="color:{MUTE}; font-size:small">'
             f'{len(card["parts"])} part(s) · no change needed · materials their maker offers</span>'
             f'<table width="100%" cellspacing="0" cellpadding="3">{"".join(rows)}</table></td></tr></table>')

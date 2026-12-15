@@ -271,3 +271,56 @@ def test_the_model_shows_while_a_slow_part_builds(qtbot, demo_project, evidence_
     assert {"knob", "knob_set_screw"} <= set(w.viewer.core.ais)
     assert (w.assembly or {}).get("ok")
     capture_window(w, w.viewer, evidence_dir / "model-whole-build.png")
+
+
+@pytest.mark.pr_ui
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Hyprland's XWayland")
+def test_unscaled_xwayland_uses_monitor_scales_only_when_needed(monkeypatch):
+    from gusset.qtenv import xwayland_screen_scales
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "xcb")
+    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "test")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-test")
+    for key in ("QT_SCALE_FACTOR", "QT_SCREEN_SCALE_FACTORS", "QT_FONT_DPI", "QT_AUTO_SCREEN_SCALE_FACTOR",
+                "QT_ENABLE_HIGHDPI_SCALING"):
+        monkeypatch.delenv(key, raising=False)
+
+    option = {"bool": True}
+
+    def output(command, **kwargs):
+        assert command[:2] == ["hyprctl", "-j"]
+        if command[2:] == ["getoption", "xwayland:force_zero_scaling"]:
+            return json.dumps(option)
+        assert command[2:] == ["monitors"]
+        return b'[{"name":"DP-1","scale":1.6},{"name":"HDMI-A-1","scale":1},{"name":"DP-2","scale":2}]'
+
+    monkeypatch.setattr(subprocess, "check_output", output)
+    assert xwayland_screen_scales() == "DP-1=1.6;DP-2=2.0"
+    option["bool"] = False
+    assert not xwayland_screen_scales()
+    option["bool"] = True
+    for key in ("QT_SCALE_FACTOR", "QT_SCREEN_SCALE_FACTORS"):
+        monkeypatch.setenv(key, "1.25")
+        assert not xwayland_screen_scales()
+        monkeypatch.delenv(key)
+    monkeypatch.delenv("WAYLAND_DISPLAY")
+    assert not xwayland_screen_scales()
+
+
+@pytest.mark.pr_ui
+def test_omarchy_text_size_when_xcb_only_has_the_fallback(qapp, tmp_path, monkeypatch):
+    from PySide6.QtGui import QFontInfo
+
+    from gusset.app import theme
+
+    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "test")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-test")
+    monkeypatch.delenv("QT_FONT_DPI", raising=False)
+    monkeypatch.setattr(theme.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(QFontInfo, "pixelSize", lambda self: 12)
+    config = tmp_path / ".config/omarchy/shell.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text("[font]\nbase-size = 14\n")
+    assert theme.desktop_text_size() == 14
+    monkeypatch.setattr(QFontInfo, "pixelSize", lambda self: 15)
+    assert theme.desktop_text_size() == 15  # a configured Qt desktop font wins

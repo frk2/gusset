@@ -120,7 +120,7 @@ class AssemblyPanel(QWidget):
                       "interference found" if inter else "no interference (press fits overlap as fitted)" if pressed
                       else "no interference")
         self.header.setText(
-            f'<b style="font-size:13px">Assembly</b>&nbsp;&nbsp;{len(asm["instances"])} components · '
+            f'<b>Assembly</b>&nbsp;&nbsp;{len(asm["instances"])} components · '
             f'{len(asm["joints"])} joints · <b>{dof["total"]} DOF</b>'
             + (f' <span style="color:{MUTE}">({", ".join(moving)})</span>' if moving else "")
             + f'<br>{lead}<span style="color:{MUTE}"> · {s["warnings"]} warning(s) · '
@@ -202,8 +202,9 @@ class JointSlider(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         name = QLabel(key)
-        name.setFixedWidth(56)
-        name.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        name.setMinimumWidth(56)
+        name.setProperty("smallText", True)
+        name.setStyleSheet(f"color:{MUTE}")
         layout.addWidget(name)
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setObjectName(f"slider_{key}")
@@ -211,11 +212,12 @@ class JointSlider(QWidget):
         self.slider.setTracking(True)
         layout.addWidget(self.slider, 1)
         self.label = QLabel()
-        self.label.setFixedWidth(86)
+        self.label.setMinimumWidth(86)
         self.label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(self.label)
         limits = QLabel(f"{lo:g}..{hi:g}{UNIT.get(key, '')}")
-        limits.setStyleSheet(f"color:{MUTE}; font-size:10px")
+        limits.setProperty("smallText", True)
+        limits.setStyleSheet(f"color:{MUTE}")
         layout.addWidget(limits)
         self.set_value(value)
         self.slider.valueChanged.connect(lambda _v: self.moved.emit(self.key, self.value()))
@@ -255,6 +257,7 @@ class JointsPanel(QWidget):
         outer.setContentsMargins(10, 6, 10, 4)
         self.header = QLabel()
         self.header.setTextFormat(Qt.TextFormat.RichText)
+        self.header.setWordWrap(True)
         outer.addWidget(self.header)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -297,7 +300,7 @@ class JointsPanel(QWidget):
                               " QLabel { border:0; background:transparent; }")
             lay = QGridLayout(box)
             lay.setContentsMargins(8, 4, 8, 4)
-            title = QLabel(f"<b>{html.escape(j['name'])}</b>&nbsp; <span style=\"color:{ACCENT}; font-size:10px; "
+            title = QLabel(f"<b>{html.escape(j['name'])}</b>&nbsp; <span style=\"color:{ACCENT}; font-size:small; "
                            f"font-weight:700\">{j['type'].upper()}</span>&nbsp; <span style=\"color:{MUTE}\">"
                            f"{html.escape(joint_sides_text(j))} · {j['dof']} DOF</span>")
             title.setTextFormat(Qt.TextFormat.RichText)
@@ -542,7 +545,7 @@ class MateBar(QFrame):
         a, b = (html.escape(topology.label(r)) for r in refs[:2])
         held = (f"<br>Held: <b>{html.escape(join['kind'])}</b> — {html.escape(join.get('why', ''))}"
                 if join and suggestion == "rigid" else "")
-        self.label.setText(f"<b>Mate</b>&nbsp; {a} ↔ {b}<br><span style=\"color:{MUTE}; font-size:11px\">"
+        self.label.setText(f"<b>Mate</b>&nbsp; {a} ↔ {b}<br><span style=\"color:{MUTE}; font-size:small\">"
                            f"Suggested: <b>{suggestion}</b> — {html.escape(why)}{held}</span>")
         self._sync_held()
         self.offered = True

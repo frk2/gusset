@@ -98,7 +98,8 @@ class VendorPage(QWidget):
         note = QLabel("Secrets are kept only in the OS keyring. Gusset uses the vendor's API only for part numbers "
                       "you or the agent look up, within its limits.")
         note.setWordWrap(True)
-        note.setStyleSheet(f"color:{MUTE}; font-size:11px")
+        note.setProperty("smallText", True)
+        note.setStyleSheet(f"color:{MUTE}")
         lay.addWidget(note)
         lay.addStretch(1)
         self._show_status()
@@ -170,7 +171,8 @@ class VendorSettingsDialog(QDialog):
         if errors:
             err = QLabel("Addons that did not load: " + "; ".join(f"{e['entry_point']} ({e['error']})" for e in errors))
             err.setWordWrap(True)
-            err.setStyleSheet(f"color:{ERROR}; font-size:11px")
+            err.setProperty("smallText", True)
+            err.setStyleSheet(f"color:{ERROR}")
             lay.addWidget(err)
         box = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Close)
         box.accepted.connect(self._save)

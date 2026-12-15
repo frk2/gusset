@@ -174,6 +174,9 @@ class StatusPanel(QWidget):
         bar.addWidget(self.now_label, 1)
         self.level = QComboBox()
         self.level.setObjectName("statusLevel")
+        # The longest filter name must not set the whole window's minimum width at large text sizes.
+        self.level.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.level.setMinimumContentsLength(10)
         for label, level in FILTERS:
             self.level.addItem(label, level)
         self.level.setToolTip("Which rows show. Verbose also asks the kernel for build123d's debug records.")

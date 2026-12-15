@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
-from ..qtenv import prepare_qt_platform, set_app_identity
+from ..qtenv import prepare_qt_platform, set_app_identity, xwayland_screen_scales
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -34,7 +35,14 @@ def main(argv: list[str] | None = None) -> int:
     from .window import MainWindow
 
     set_app_identity()  # before the QApplication: Qt registers the app ID with the desktop portal as it starts
-    app = QApplication(sys.argv[:1])
+    scales = xwayland_screen_scales()
+    if scales:
+        os.environ["QT_SCREEN_SCALE_FACTORS"] = scales
+    try:
+        app = QApplication(sys.argv[:1])
+    finally:
+        if scales:  # never pass Gusset's workaround to other programs
+            del os.environ["QT_SCREEN_SCALE_FACTORS"]
     app.setApplicationVersion(__version__)
     app.setWindowIcon(brand_icon())  # an installed build carries it too
     app.setStyle("Fusion")

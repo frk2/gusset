@@ -127,7 +127,7 @@ def modified_badge_html(prov: dict[str, Any]) -> str:
     """A modified bought part's badges: BOUGHT, then a pill in its process's colour, ``✎ MACHINED`` (decided with
     Faraz on 2026-12-09, Scratchpad "Modified bought parts", Q1 B)."""
     color = TAG_COLORS[tag_group(prov.get("tag", ""))]
-    pill = (f'<span style="color:{color}; border:1px solid {color}; border-radius:7px; font-size:10px; '
+    pill = (f'<span style="color:{color}; border:1px solid {color}; border-radius:7px; font-size:small; '
             f'font-weight:700; letter-spacing:1px">&nbsp;✎ {html.escape(prov.get("tag", ""))}&nbsp;</span>')
     return f"{tag_html('BOUGHT')}&nbsp;&nbsp;{pill}"
 
@@ -270,7 +270,7 @@ def modified_lines(info: dict[str, Any]) -> list[str]:
     from . import theme
 
     b = info.get("bought") or {}
-    head = f'<span style="color:{MUTE}; font-size:10px; font-weight:700; letter-spacing:1px">'
+    head = f'<span style="color:{MUTE}; font-size:small; font-weight:700; letter-spacing:1px">'
     links = []
     if b.get("url"):
         links.append(f'<a href="{html.escape(b["url"])}">Product page</a>')
@@ -297,7 +297,7 @@ def modified_lines(info: dict[str, Any]) -> list[str]:
 
 def tag_html(tag: str) -> str:
     color = TAG_COLORS[tag_group(tag)]
-    return f'<span style="color:{color}; font-size:10px; font-weight:700; letter-spacing:1px">{html.escape(tag)}</span>'
+    return f'<span style="color:{color}; font-size:small; font-weight:700; letter-spacing:1px">{html.escape(tag)}</span>'
 
 
 JOINT_LABELS = {"rigid": "RIGID", "revolute": "REVOLUTE", "linear": "LINEAR", "cylindrical": "CYLINDRICAL",
@@ -455,8 +455,7 @@ class ModelTree(QTreeWidget):
         self.dims_root = QTreeWidgetItem(["REFERENCES"])  # datums and reference geometry
         self.measures_root = QTreeWidgetItem(["DIMENSIONS"])
         self.constraints_root = QTreeWidgetItem(["CONSTRAINTS"])
-        heading = QFont(self.font())
-        heading.setPixelSize(12)
+        heading = QFont()
         heading.setBold(True)
         heading.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.7)
         for root in self._roots():
@@ -618,6 +617,16 @@ class ModelTree(QTreeWidget):
         super().resizeEvent(event)
         self._fit()
 
+    def refit_text(self) -> None:
+        """Rows cache their labels' heights, even when the column width stays the same."""
+        self._fit()
+        for root in self._roots():
+            for i in range(root.childCount()):
+                row = root.child(i)
+                label = self.itemWidget(row, 0)
+                if label is not None:
+                    row.setSizeHint(0, label.sizeHint())
+
     def _fit(self) -> None:
         """Each marked instance row as it fits the name's column: the mark (``revolute · 1 DOF``) after the name when
         the first line has room for it, else on a line of its own under the name, else its DOF on the next line too,
@@ -722,7 +731,7 @@ class ModelTree(QTreeWidget):
             datums = [(i["name"], k, v.get("kind")) for i in items for k, v in sorted((i.get("frames") or {}).items())
                       if isinstance(v, dict) and v.get("datum")]
         for inst, name, kind in datums:
-            head = (f'<b>{html.escape(name)}</b>&nbsp;&nbsp;<span style="color:{MUTE}; font-size:10px; '
+            head = (f'<b>{html.escape(name)}</b>&nbsp;&nbsp;<span style="color:{MUTE}; font-size:small; '
                     f'font-weight:700; letter-spacing:1px">DATUM · {html.escape(str(kind or "").upper())}</span>')
             self._dim_row(f"datum:{inst}/{name}", f'{head}<br><span style="color:{MUTE}">{html.escape(inst)}</span>',
                           f"{inst}'s datum {name} ({kind})")
@@ -765,7 +774,7 @@ class ModelTree(QTreeWidget):
             what = f"{len(group)} SEGMENTS" if len(group) > 1 else str(kind).upper()
             shown_name = (f"<b>{html.escape(name)}</b>" if name else
                           f'<b style="color:{MUTE}">{html.escape(title(kind))}</b>')
-            head = (f'{shown_name}&nbsp;&nbsp;<span style="color:{MUTE}; font-size:10px; '
+            head = (f'{shown_name}&nbsp;&nbsp;<span style="color:{MUTE}; font-size:small; '
                     f'font-weight:700; letter-spacing:1px">REFERENCE · {html.escape(what)}</span>')
             ids = ", ".join(g["name"] for g in group)
             self._dim_row(f"reference:{r['name']}", f'{head}<br><span style="color:{MUTE}">'
@@ -818,7 +827,7 @@ class ModelTree(QTreeWidget):
         """The Origin and the three primary planes, first in REFERENCES: built in, each with its eye."""
         from ..assembly.references import PRIMARY
 
-        tag = f'<span style="color:{MUTE}; font-size:10px; font-weight:700; letter-spacing:1px">'
+        tag = f'<span style="color:{MUTE}; font-size:small; font-weight:700; letter-spacing:1px">'
         self._dim_row("reference:origin", f"<b>Origin</b>&nbsp;&nbsp;{tag}POINT</span><br>"
                       f'<span style="color:{MUTE}">where the primary planes meet</span>', "the origin, (0, 0, 0)")
         for on, p in PRIMARY.items():
@@ -1039,10 +1048,10 @@ class ModelTree(QTreeWidget):
             if j["type"] == "rigid" and not j.get("fasten"):
                 kind += f" · {join['kind'].upper()}" if join else " · NOT HELD" if join_error else ""
             color = ERROR_COLOR if join_error else WARN if join_warning else ACCENT if j.get("dof") else MUTE
-            head = (f'<b>{html.escape(j["name"])}</b>&nbsp;&nbsp;<span style="color:{color}; font-size:10px; '
+            head = (f'<b>{html.escape(j["name"])}</b>&nbsp;&nbsp;<span style="color:{color}; font-size:small; '
                     f'font-weight:700; letter-spacing:1px">{kind}</span>')
             if j.get("dof"):
-                head += f'&nbsp;<span style="color:{MUTE}; font-size:10px">{j["dof"]} DOF</span>'
+                head += f'&nbsp;<span style="color:{MUTE}; font-size:small">{j["dof"]} DOF</span>'
             status = j.get("status")
             if status == "error" or j.get("error"):
                 tail = f'<span style="color:{ERROR_COLOR}">✗ {html.escape((j.get("error") or "error")[:60])}</span>'
@@ -1354,7 +1363,7 @@ class DfmPanel(QWidget):
         if mock:
             detail = mock_becomes_text(prov.get("becomes")) + (f" · {prov['mass']:g} kg" if prov.get("mass") else "")
             chip = f"&nbsp;&nbsp;{mock_chip_html()}" if item.get("ok") else ""
-        head = (f'<b style="font-size:13px">{html.escape(item["name"])}</b>&nbsp;&nbsp;{badge_html(prov, tag)}'
+        head = (f'<b>{html.escape(item["name"])}</b>&nbsp;&nbsp;{badge_html(prov, tag)}'
                 f'{chip}&nbsp;&nbsp;<span style="color:{MUTE}">{html.escape(detail)}</span>')
         lines = [head]
         modified = (item.get("process_info") or {}).get("modified") if prov.get("modified") else None

@@ -22,7 +22,7 @@ from .theme import CURRENT, qss
 
 STYLE = """
 QToolButton#showMe { background: $show; color: $on_show; border: none; border-radius: 10px; padding: 0 9px 0 6px;
-  font-size: 11px; font-weight: 600; }
+  font-weight: 600; }
 QToolButton#showMe:hover { background: $show_hover; }
 QToolButton#showMe:pressed { background: $show_hover; }
 """
@@ -76,7 +76,7 @@ class ShowMeButton(QToolButton):
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setToolTip(tooltip or "Show me: glide there; the other parts turn see-through")
         self.setStyleSheet(style())
-        self.setFixedHeight(PILL_HEIGHT)
+        self.setMinimumHeight(PILL_HEIGHT)
 
 
 SHOW_ME_COLUMN = 92  # a findings table's Show me column

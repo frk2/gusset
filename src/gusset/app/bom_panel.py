@@ -78,7 +78,10 @@ class TwoLineDelegate(QStyledItemDelegate):
     @staticmethod
     def _small(font: QFont) -> QFont:
         small = QFont(font)
-        small.setPointSizeF(max(7.0, font.pointSizeF() - 1.0))
+        if font.pixelSize() > 0:
+            small.setPixelSize(round(font.pixelSize() * 0.85))
+        else:
+            small.setPointSizeF(max(7.0, font.pointSizeF() - 1.0))
         small.setItalic(False)
         small.setBold(False)
         return small
@@ -207,7 +210,7 @@ class BomPanel(QWidget):
         right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         for g in view["groups"]:
             gi = QTreeWidgetItem([g["name"], str(g["qty"]), self._group_total(g)])
-            font = QFont(tree.font())
+            font = QFont()
             font.setBold(True)
             for col in range(3):
                 gi.setFont(col, font)
@@ -241,7 +244,7 @@ class BomPanel(QWidget):
                 elif p.get("estimate"):
                     it.setForeground(2, QColor(WARN))
                 if r["kind"] == "mock":
-                    italic = QFont(tree.font())
+                    italic = QFont()
                     italic.setItalic(True)
                     it.setFont(0, italic)
                     it.setForeground(0, QColor(MUTE))

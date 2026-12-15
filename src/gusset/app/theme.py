@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import os
 import sys
+import tomllib
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from string import Template
 
 
@@ -436,6 +438,26 @@ def tokens(theme: Theme | None = None) -> dict[str, str]:
 def qss(template: str, theme: Theme | None = None) -> str:
     """Fill a style sheet's ``$token`` placeholders (``$accent``, ``${radius}px``...)."""
     return Template(template).substitute(tokens(theme))
+
+
+def desktop_text_size() -> int:
+    """Qt's application font in logical pixels (the screen scale is applied separately).
+    Omarchy's text control updates the shell and GTK, but xcb can still have Qt's 9pt fallback.
+    """
+    from PySide6.QtGui import QFontInfo
+    from PySide6.QtWidgets import QApplication
+
+    size = QFontInfo(QApplication.font()).pixelSize()
+    if (size == 12 and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and os.environ.get("WAYLAND_DISPLAY")
+            and "QT_FONT_DPI" not in os.environ):
+        try:
+            path = Path.home() / ".config/omarchy/shell.toml"
+            base = tomllib.loads(path.read_text(encoding="utf-8"))["font"]["base-size"]
+            if isinstance(base, int) and 9 <= base <= 20:
+                return base
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return size
 
 
 def font_family(theme: Theme | None = None) -> str | None:

@@ -448,3 +448,50 @@ def test_a_history_refresh_after_a_tasks_sandbox_went_reads_the_project(qtbot, p
     log.write_text("{ the sandbox's files are going", encoding="utf-8")
     w._refresh_history()
     assert w.act_undo.isEnabled() and w.act_undo.text() == "Undo edit plate"
+
+
+@pytest.mark.pr_ui
+def test_interface_zoom_keys_resize_text_and_keep_camera(qtbot, plate_project, fake_cli, tmp_path, monkeypatch):
+    from gusset.app.settings import app_settings
+    from gusset.app.window import SETTING_ZOOM, MainWindow
+
+    monkeypatch.setenv("GUSSET_SETTINGS", str(tmp_path / "zoom.ini"))
+    w = open_window(qtbot, plate_project, count=1)
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    camera = w.viewer.core.view.Camera().Scale()
+    window_size = w.size()
+    label = w.tree.instance_labels["plate"]
+    size = label.font().pixelSize()
+    assert size == theme.desktop_text_size()
+    w.viewer.setFocus()
+    qtbot.keyClick(w.viewer, Qt.Key.Key_Plus, ctrl | Qt.KeyboardModifier.ShiftModifier)
+    assert w.interface_zoom == 110
+    w.agent.input.setFocus()
+    w.agent.input.setPlainText("Unsent")
+    qtbot.keyClick(w.agent.input, Qt.Key.Key_Equal, ctrl)
+    assert w.interface_zoom == 120
+    assert w.agent.input.font().pixelSize() == label.font().pixelSize() > size
+    qtbot.keyClick(w.agent.input, Qt.Key.Key_Minus, ctrl)
+    assert w.interface_zoom == 110
+    assert w.agent.input.toPlainText() == "Unsent"
+    assert app_settings().value(SETTING_ZOOM, type=int) == 110
+    other = MainWindow()
+    qtbot.addWidget(other)
+    assert other.interface_zoom == 110
+    other.close()
+    w.viewer.setFocus()
+    for _ in range(10):
+        qtbot.keyClick(w.viewer, Qt.Key.Key_Plus, ctrl)
+    assert w.interface_zoom == 200
+    qtbot.waitUntil(lambda: label.height() >= label.sizeHint().height())
+    assert label.font().pixelSize() == 2 * size
+    assert w.size() == window_size
+    assert w.viewer.core.view.Camera().Scale() == pytest.approx(camera)
+    qtbot.keyClick(w.viewer, Qt.Key.Key_0, ctrl)
+    assert label.font().pixelSize() == size
+    assert not app_settings().contains(SETTING_ZOOM)
+    for _ in range(3):
+        qtbot.keyClick(w.viewer, Qt.Key.Key_Minus, ctrl)
+    assert w.interface_zoom == 80
+    qtbot.keyClick(w.viewer, Qt.Key.Key_0, ctrl)
+    assert w.interface_zoom == 100

@@ -58,6 +58,24 @@ def test_the_window_imports_no_occt(tmp_path):
 
 
 @pytest.mark.pr_ui
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="OCCT uses X11 on Linux")
+@pytest.mark.parametrize(("requested", "expected"), [
+    ("", "xcb"),
+    ("wayland;xcb", "xcb"),  # Omarchy's desktop default
+    ("wayland", "xcb"),
+    ("wayland-egl;xcb:grab", "xcb:grab"),
+    ("xcb", "xcb"),
+    ("offscreen", "offscreen"),
+])
+def test_linux_viewer_platform(monkeypatch, requested, expected):
+    from gusset.qtenv import prepare_qt_platform
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", requested)
+    prepare_qt_platform()
+    assert os.environ["QT_QPA_PLATFORM"] == expected
+
+
+@pytest.mark.pr_ui
 def test_gusset_shows_its_window_before_occt_loads_and_then_starts_the_view(tmp_path):
     """``gusset`` with no project: the window is built, shown and on screen (exposed) before OCP loads; the view then
     loads it and starts."""

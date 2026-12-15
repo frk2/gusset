@@ -76,9 +76,11 @@ def test_linux_viewer_platform(monkeypatch, requested, expected):
 
 
 @pytest.mark.pr_ui
-def test_gusset_shows_its_window_before_occt_loads_and_then_starts_the_view(tmp_path):
+def test_gusset_shows_its_window_before_occt_loads_and_then_starts_the_view(tmp_path, monkeypatch):
     """``gusset`` with no project: the window is built, shown and on screen (exposed) before OCP loads; the view then
     loads it and starts."""
+    if sys.platform.startswith("linux"):
+        monkeypatch.setenv("QT_QPA_PLATFORM", "wayland;xcb")
     result = _run("""
         from PySide6.QtCore import QEvent, QObject, QTimer
         from PySide6.QtWidgets import QApplication
@@ -89,6 +91,8 @@ def test_gusset_shows_its_window_before_occt_loads_and_then_starts_the_view(tmp_
         show = Main.show
 
         def shown(self):
+            if sys.platform.startswith("linux"):
+                assert QApplication.platformName() == "xcb"
             seen.append(("show", "OCP" in sys.modules))
             show(self)
 
@@ -115,7 +119,8 @@ def test_gusset_shows_its_window_before_occt_loads_and_then_starts_the_view(tmp_
         main.main([])
     """, tmp_path)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "[('show', False), ('exposed', False)] True", result.stderr
+    # OCCT can also write font diagnostics to stdout when it draws the first frame.
+    assert "[('show', False), ('exposed', False)] True" in result.stdout.splitlines(), result.stderr
 
 
 @pytest.mark.pr_ui

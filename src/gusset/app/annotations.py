@@ -34,6 +34,7 @@ from __future__ import annotations
 import logging
 import math
 import sys
+from functools import cache
 from typing import Any
 
 from OCP.AIS import AIS_DisplayMode, AIS_InteractiveContext, AIS_Point, AIS_Shape, AIS_TextLabel
@@ -50,7 +51,7 @@ from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakePolygon
 from OCP.collections import HArray1_uint8_t
-from OCP.Font import Font_FA_Bold
+from OCP.Font import Font_FA_Bold, Font_FA_Regular, Font_FontMgr, Font_StrictLevel_Aliases
 from OCP.Geom import Geom_CartesianPoint
 from OCP.GeomAbs import GeomAbs_Line
 from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt, gp_Trsf
@@ -62,7 +63,7 @@ from OCP.Graphic3d import (
 )
 from OCP.Prs3d import Prs3d_LineAspect, Prs3d_PointAspect
 from OCP.Quantity import Quantity_Color, Quantity_TOC_RGB
-from OCP.TCollection import TCollection_ExtendedString
+from OCP.TCollection import TCollection_AsciiString, TCollection_ExtendedString
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
@@ -93,15 +94,49 @@ ORIGIN_PX = 15  # the origin's ringed dot
 _font: str | None = None
 
 
+def _available(name: str) -> bool:
+    """Probe without falling back to an arbitrary font or reporting a failed lookup."""
+    manager = Font_FontMgr.GetInstance_s()
+    return manager.FindFont(TCollection_AsciiString(name), Font_StrictLevel_Aliases, Font_FA_Regular, False) is not None
+
+
 def has_glyphs(name: str, glyphs: str = GLYPHS) -> bool:
     """Whether the installed font ``name`` has every glyph in ``glyphs``."""
-    from OCP.Font import Font_FA_Regular, Font_FTFont, Font_FTFontParams, Font_StrictLevel_Aliases
+    from OCP.Font import Font_FTFont, Font_FTFontParams
 
     try:
+        # FindAndCreate logs an error even for a strict lookup of an absent family.
+        if not _available(name):
+            return False
         font = Font_FTFont.FindAndCreate_s(name, Font_FA_Regular, Font_FTFontParams(), Font_StrictLevel_Aliases)
     except Exception:  # noqa: BLE001 - not installed
         return False
     return font is not None and all(font.HasSymbol(ch) for ch in glyphs)
+
+
+def prepare_view_fonts() -> None:
+    """Fill missing OCCT aliases before the cube or any labels are drawn.
+
+    OCCT has its own short lists of families for serif (axes) and sans-serif
+    (cube faces and Western fallback). Without a match it takes the first
+    font it scanned, which on Omarchy is an icon font.
+    """
+    if not sys.platform.startswith("linux"):
+        return
+    from PySide6.QtGui import QFont, QFontInfo
+
+    manager = Font_FontMgr.GetInstance_s()
+    for alias in ("sans-serif", "serif", label_font()):
+        if _available(alias):
+            continue
+        # Prefer a face with the annotation symbols for OCCT's Western fallback.
+        families = (QFontInfo(QFont(alias)).family(), "DejaVu Sans", "Liberation Sans", "Noto Sans", "Adwaita Mono")
+        available = [name for name in dict.fromkeys(families) if has_glyphs(name, "TOP FRONT RIGHT XYZ 0123456789")]
+        if available:
+            name = available[0]
+            if alias == "sans-serif":
+                name = next((f for f in available if has_glyphs(f)), name)
+            manager.AddFontAlias(TCollection_AsciiString(alias), TCollection_AsciiString(name))
 
 
 def label_font() -> str:
@@ -116,6 +151,17 @@ def label_font() -> str:
                     _font = name
                     break
     return _font
+
+
+@cache
+def _anchor_font() -> str:
+    # The Western fallback can cover every dimension symbol but still lack the anchor.
+    if (sys.platform.startswith("linux") and not has_glyphs(label_font(), "⚓")
+            and not has_glyphs("sans-serif", "⚓") and has_glyphs("Noto Sans Symbols", "⚓grounded")):
+        return "Noto Sans Symbols"
+    return label_font()
+
+
 ARROW = (11.0, 3.6)  # arrowhead length and half width, in pixels (zoom-persistent)
 LINE_WIDTH = 1.5
 DATUM_WIDTH = 2.0
@@ -514,7 +560,8 @@ class Annotations:
         self._show(ais, instance=instance)
         return ais
 
-    def _tag(self, text: str, at, fg, bg, instance: str | None = None, bold: bool = True, centre: bool = False):
+    def _tag(self, text: str, at, fg, bg, instance: str | None = None, bold: bool = True, centre: bool = False,
+             font: str | None = None):
         from OCP.Graphic3d import Graphic3d_HTA_CENTER, Graphic3d_VTA_CENTER
 
         ais = AIS_TextLabel()
@@ -524,7 +571,7 @@ class Annotations:
         ais.SetText(TCollection_ExtendedString(f" {text} ", True))
         ais.SetPosition(_pnt(at))
         ais.SetHeight(max(12.0, 13.5 * self.scale))
-        ais.SetFont(label_font())
+        ais.SetFont(font or label_font())
         ais.SetDisplayType(Aspect_TODT_SUBTITLE)
         ais.SetColor(_color(fg))
         ais.SetColorSubTitle(_color(bg))
@@ -731,7 +778,8 @@ class Annotations:
             grounded = a.get("how") == "ground"
             fg = COLORS["ok_text"] if grounded else COLORS["anchor_text"]
             bg = COLORS["dimension_fill"] if grounded else COLORS["anchor_fill"]
-            self._tag(f"⚓ {name.replace('_', ' ')} · {'grounded' if grounded else 'fixed'}", at, fg, bg)
+            self._tag(f"⚓ {name.replace('_', ' ')} · {'grounded' if grounded else 'fixed'}", at, fg, bg,
+                      font=_anchor_font())
             self.drawn["anchors"].append(name)
 
     def _status_colors(self, status: str | None) -> tuple:

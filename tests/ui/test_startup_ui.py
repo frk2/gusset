@@ -119,8 +119,42 @@ def test_gusset_shows_its_window_before_occt_loads_and_then_starts_the_view(tmp_
         main.main([])
     """, tmp_path)
     assert result.returncode == 0, result.stderr
-    # OCCT can also write font diagnostics to stdout when it draws the first frame.
     assert "[('show', False), ('exposed', False)] True" in result.stdout.splitlines(), result.stderr
+
+
+@pytest.mark.pr_ui
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux font discovery")
+def test_viewer_without_occt_default_fonts(tmp_path):
+    """Reproduce a desktop with fonts outside OCCT's short lists, even on a machine with DejaVu.
+    Change the process-wide font database only in this subprocess.
+    """
+    result = _run("""
+        from gusset.qtenv import prepare_qt_platform
+        prepare_qt_platform()
+        from PySide6.QtWidgets import QApplication
+        app = QApplication(["gusset"])
+        from OCP.Font import Font_FontMgr
+        from OCP.TCollection import TCollection_AsciiString
+        from gusset.app import annotations, viewport
+
+        manager = Font_FontMgr.GetInstance_s()
+        for alias in ("sans-serif", "serif"):
+            manager.RemoveFontAlias(TCollection_AsciiString(alias), TCollection_AsciiString(""))
+            assert not annotations.has_glyphs(alias, "TOP")
+        annotations._font = "Missing theme family"
+        widget = viewport.OCCViewerWidget()
+        widget.show()
+        core = widget.ensure_core()
+        core.redraw()
+        assert annotations.has_glyphs(core.cube.Font().ToCString(), "TOP FRONT RIGHT")
+        assert annotations.has_glyphs("serif", "XYZ")
+        assert annotations.has_glyphs(annotations.label_font(), "pivot 420")
+        widget.close()
+    """, tmp_path)
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert "Font_FontMgr," not in output
+    assert "Fontconfig error:" not in output and "Fontconfig warning:" not in output
 
 
 @pytest.mark.pr_ui

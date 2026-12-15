@@ -341,6 +341,9 @@ class ViewerCore:
     def make_driver() -> None:
         """The OpenGL driver every view shares (loads OpenGL and connects to the display: most of a tenth of a second)."""
         if ViewerCore._driver is None:
+            from .annotations import prepare_view_fonts
+
+            prepare_view_fonts()
             ViewerCore._display = Aspect_DisplayConnection()
             ViewerCore._driver = OpenGl_GraphicDriver(ViewerCore._display, True)
 

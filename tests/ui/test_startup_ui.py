@@ -58,9 +58,29 @@ def test_the_window_imports_no_occt(tmp_path):
 
 
 @pytest.mark.pr_ui
-def test_gusset_shows_its_window_before_occt_loads_and_then_starts_the_view(tmp_path):
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="OCCT uses X11 on Linux")
+@pytest.mark.parametrize(("requested", "expected"), [
+    ("", "xcb"),
+    ("wayland;xcb", "xcb"),  # Omarchy's desktop default
+    ("wayland", "xcb"),
+    ("wayland-egl;xcb:grab", "xcb:grab"),
+    ("xcb", "xcb"),
+    ("offscreen", "offscreen"),
+])
+def test_linux_viewer_platform(monkeypatch, requested, expected):
+    from gusset.qtenv import prepare_qt_platform
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", requested)
+    prepare_qt_platform()
+    assert os.environ["QT_QPA_PLATFORM"] == expected
+
+
+@pytest.mark.pr_ui
+def test_gusset_shows_its_window_before_occt_loads_and_then_starts_the_view(tmp_path, monkeypatch):
     """``gusset`` with no project: the window is built, shown and on screen (exposed) before OCP loads; the view then
     loads it and starts."""
+    if sys.platform.startswith("linux"):
+        monkeypatch.setenv("QT_QPA_PLATFORM", "wayland;xcb")
     result = _run("""
         from PySide6.QtCore import QEvent, QObject, QTimer
         from PySide6.QtWidgets import QApplication
@@ -71,6 +91,8 @@ def test_gusset_shows_its_window_before_occt_loads_and_then_starts_the_view(tmp_
         show = Main.show
 
         def shown(self):
+            if sys.platform.startswith("linux"):
+                assert QApplication.platformName() == "xcb"
             seen.append(("show", "OCP" in sys.modules))
             show(self)
 
@@ -97,7 +119,8 @@ def test_gusset_shows_its_window_before_occt_loads_and_then_starts_the_view(tmp_
         main.main([])
     """, tmp_path)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "[('show', False), ('exposed', False)] True", result.stderr
+    # OCCT can also write font diagnostics to stdout when it draws the first frame.
+    assert "[('show', False), ('exposed', False)] True" in result.stdout.splitlines(), result.stderr
 
 
 @pytest.mark.pr_ui

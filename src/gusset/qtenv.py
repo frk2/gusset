@@ -45,12 +45,15 @@ def loaded_opengl_module() -> str:
 def prepare_qt_platform() -> None:
     """OCCT draws into a native X11 window on Linux, so use Qt's xcb platform there.
 
-    Under a Wayland session this runs the app through XWayland. Respect an
-    explicit ``QT_QPA_PLATFORM`` from the user.
+    A Wayland window's winId() is invalid for OCCT's Xw_Window. Desktops such
+    as Omarchy set QT_QPA_PLATFORM=wayland;xcb, so skip native Wayland even
+    when it is available. Keep other overrides and their plugin options.
     """
     preload_opengl()
-    if sys.platform.startswith("linux") and not os.environ.get("QT_QPA_PLATFORM"):
-        os.environ["QT_QPA_PLATFORM"] = "xcb"
+    if sys.platform.startswith("linux"):
+        platforms = os.environ.get("QT_QPA_PLATFORM", "").split(";")
+        choices = [p for p in platforms if p and not p.lower().startswith("wayland")]
+        os.environ["QT_QPA_PLATFORM"] = ";".join(choices) or "xcb"
     # Qt WebEngine (an agentic catalog's background browser, McMaster's session; child processes) needs shared OpenGL contexts,
     # set before the QApplication exists. OCCT's viewer draws into its own native window and context.
     from PySide6.QtCore import QCoreApplication, Qt

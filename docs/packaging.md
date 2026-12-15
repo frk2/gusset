@@ -118,7 +118,8 @@ code-signing certificate) removes the publisher warning; SmartScreen reputation 
   in CI) plus what Qt and Chromium load at run time (xcb, EGL/GLX, libxkbcommon, NSS, ALSA, ...).
   `apt install ./gusset_<version>_amd64.deb` pulls them in.
 - **Wayland and X11.** OCCT's viewer needs an X11 window, so Gusset runs on xcb: on a Wayland session through
-  XWayland, with the hardware GPU (Mesa or the NVIDIA driver's GLX). `QT_QPA_PLATFORM` overrides it.
+  XWayland, with the hardware GPU (Mesa or the NVIDIA driver's GLX). Gusset skips native Wayland entries
+  in `QT_QPA_PLATFORM` (including Omarchy's `wayland;xcb`) and defaults to `xcb` if no choices remain.
 - **Qt WebEngine sandbox** (an agentic catalog's background browser, McMaster-Carr's session). Ubuntu 24.04+ restricts unprivileged user namespaces to programs with an AppArmor
   profile, which Chromium's namespace sandbox needs. The package installs `/etc/apparmor.d/gusset` (like Ubuntu's
   own profiles for Chrome and the system QtWebEngineProcess: unconfined, `userns`) for `/opt/gusset/gusset`, whose

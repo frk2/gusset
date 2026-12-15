@@ -65,7 +65,8 @@ Installers (Windows Inno Setup, Ubuntu .deb and AppImage), the release workflow 
 `docs/packaging.md`. Licenses of everything the installers ship: `docs/licenses.md`.
 
 On Linux the app uses Qt's xcb platform (OCCT renders into an X11 window), so
-under Wayland it runs through XWayland. `QT_QPA_PLATFORM` overrides it.
+under Wayland it runs through XWayland. Gusset skips native Wayland entries in
+`QT_QPA_PLATFORM` and keeps other overrides.
 
 ## Test and verify
 

@@ -236,7 +236,7 @@ def _added(qtbot, w, name):
 
 
 @pytest.mark.pr_ui
-def test_axis_from_geometry(qtbot, tmp_path, evidence_dir):
+def test_axis_from_geometry(qtbot, tmp_path, evidence_dir, capfd):
     """Axis makes an axis straight from what is clicked, with the constraints that hold it (requested by Faraz on
     2026-12-08, Scratchpad mockup "Axis from geometry", Q5 and Q6 both A): no mode, what is clicked says what is
     meant. A round face adds one on its axis at once; an edge is held, Add takes it alone, a second parallel edge
@@ -264,6 +264,9 @@ def test_axis_from_geometry(qtbot, tmp_path, evidence_dir):
     assert geo_role(tool.geo_hover) == "round" and "preview:axis" in tool.drawn, tool.geo_hover
     assert "click to add an axis on its axis" in bar.label.text()
     _shot(qtbot, w, out / "1-round-face-hover.png")
+    # The first snap can arrive before the newly shown bar's resize finishes.
+    console = capfd.readouterr()
+    assert "FBO blitting has failed" not in console.out + console.err
     a = _geo_click(qtbot, w, (60, 13, 5), "axis_1")
     assert a["on"] is None and a["origin"][:2] == pytest.approx([60, 0], abs=1e-5) and abs(a["z"][2]) == pytest.approx(1)
     assert "from geometry" in w.tree.dimension_text("reference:axis_1")
@@ -272,10 +275,17 @@ def test_axis_from_geometry(qtbot, tmp_path, evidence_dir):
 
     # two parallel straight edges (the plate's -Y side, its top and bottom edges): one is held, the second makes one
     # midway between them
-    edge, low = (75, -30, 7.6), (75, -30, 0)
-    w.viewer.hover_at(*_px(w, low))
+    edge = (75, -30, 7.6)
+
+    def lower_edge():
+        # The exact silhouette can round onto the side face. Aim one pixel outside it,
+        # within the edge's pick tolerance, at the current viewport size.
+        x, y = _px(w, (75, -30, 0))
+        return x, y + 1
+
+    w.viewer.hover_at(*lower_edge())
     assert geo_role(tool.geo_hover) == "line", tool.geo_hover
-    w.viewer.click_at(*_px(w, low))
+    w.viewer.click_at(*lower_edge())
     assert len(tool.geo) == 1 and bar.add.isVisible() and "Add</b> one along it" in bar.label.text()
     _shot(qtbot, w, out / "3-edge-held.png")
     w.viewer.hover_at(*_px(w, edge))
@@ -297,8 +307,8 @@ def test_axis_from_geometry(qtbot, tmp_path, evidence_dir):
     assert not tool.geo
 
     # Esc lets go of what is held; the tool stays on
-    w.viewer.hover_at(*_px(w, low))
-    w.viewer.click_at(*_px(w, low))
+    w.viewer.hover_at(*lower_edge())
+    w.viewer.click_at(*lower_edge())
     assert tool.geo
     w._reference_escape()
     assert not tool.geo and tool.kind == "axis"

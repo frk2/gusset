@@ -327,7 +327,9 @@ class Snapper:
         core = self.core
         radius = SNAP_PX * core.scale
         core.ensure_selection()
-        core.context.MoveTo(x, y, core.view, True)
+        # The tool redraws after picking. An immediate redraw here can blit the old
+        # framebuffer into a viewport just resized by the tool bar (GL_INVALID_OPERATION).
+        core.context.MoveTo(x, y, core.view, False)
         hit = None
         if core.context.HasDetected() and core.context.HasDetectedShape():
             interactive = core.context.DetectedInteractive()

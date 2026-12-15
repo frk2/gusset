@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+from functools import cache
 
 _PRELOADED = None
 
@@ -42,6 +43,22 @@ def loaded_opengl_module() -> str:
     return buf.value
 
 
+@cache
+def _preload_fontconfig() -> None:
+    """Resolve OCCT's Fontconfig calls against the host library, before importing OCP.
+
+    The Linux wheel brings Fontconfig 2.13.1. It cannot parse newer system font rules
+    (generic families on Arch), even though OCCT only asks for the font directories.
+    Use the same ABI as Qt, leaving the wheel's copy as a fallback on minimal systems.
+    """
+    import ctypes
+
+    try:
+        ctypes.CDLL("libfontconfig.so.1", mode=ctypes.RTLD_GLOBAL)
+    except OSError:
+        pass
+
+
 def prepare_qt_platform() -> None:
     """OCCT draws into a native X11 window on Linux, so use Qt's xcb platform there.
 
@@ -51,6 +68,7 @@ def prepare_qt_platform() -> None:
     """
     preload_opengl()
     if sys.platform.startswith("linux"):
+        _preload_fontconfig()
         platforms = os.environ.get("QT_QPA_PLATFORM", "").split(";")
         choices = [p for p in platforms if p and not p.lower().startswith("wayland")]
         os.environ["QT_QPA_PLATFORM"] = ";".join(choices) or "xcb"

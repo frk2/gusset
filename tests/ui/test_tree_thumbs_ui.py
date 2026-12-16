@@ -64,17 +64,24 @@ def test_every_part_row_shows_its_thumbnail_and_reopening_reads_the_cache(qtbot,
                      for y in range(0, img.height(), 3))
         assert opaque > 10, f"{name}'s thumbnail is empty"
         label = tree.instance_labels[name]
-        assert label.contentsMargins().left() >= size, "the name starts after the thumbnail"
+        assert label.contentsMargins().left() == tree.thumb_room
+        assert label.contentsMargins().top() == label.contentsMargins().bottom() == 1
 
     # painted in the row, left of the name, under its transparent label
     name = next(iter(tree.instance_rows))
     tree.scrollToItem(tree.instance_rows[name])
     qtbot.wait(50)
     cell = tree.visualItemRect(tree.instance_rows[name])
+    assert cell.left() == 8 and cell.height() >= size
     shot = tree.viewport().grab().toImage()
-    background = QColor(shot.pixelColor(cell.right() - 40, cell.center().y()))
-    x0, y0 = cell.x() + 4, cell.y() + (cell.height() - size) // 2
-    painted = sum(shot.pixelColor(x0 + dx, y0 + dy) != background for dx in range(2, size - 2, 2)
+    scale = shot.devicePixelRatio()
+
+    def pixel(x, y):
+        return shot.pixelColor(round(x * scale), round(y * scale))
+
+    background = QColor(pixel(1, cell.center().y()))
+    x0, y0 = cell.x(), cell.y() + (cell.height() - size) // 2
+    painted = sum(pixel(x0 + dx, y0 + dy) != background for dx in range(2, size - 2, 2)
                   for dy in range(2, size - 2, 2))
     assert painted > 20, "the thumbnail is drawn in its row"
     tree.grab().save(str(evidence_dir / "tree-thumbs.png"))

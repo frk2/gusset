@@ -358,6 +358,7 @@ def joint_sides_text(j: dict[str, Any]) -> str:
 
 
 _SECTION_ICON_SIZE = 24
+_SECTION_ARROW = 16
 ATTACH_SLICE = 0.02  # seconds of the model tree's labels put in per turn of the event loop
 _SECTION_GLYPHS = {
     "JOINTS": "M10 10l4 4 M11 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0z M19 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
@@ -402,18 +403,22 @@ def eye_icon(shown: bool, color: str) -> QIcon:
 
 
 def _section_icon(glyph: str) -> QIcon:
-    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
-           f'<rect x="1" y="1" width="22" height="22" rx="5" fill="{ACCENT_SOFT}"/>'
-           f'<path d="{glyph}" fill="none" stroke="{ACCENT_HOVER}" stroke-width="1.65" '
-           f'stroke-linecap="round" stroke-linejoin="round"/></svg>')
-    # Render a high-DPI pixmap so the native tree can size and position the icon.
-    pixmap = QPixmap(_SECTION_ICON_SIZE * 2, _SECTION_ICON_SIZE * 2)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    renderer = QSvgRenderer(svg.encode())
-    with QPainter(pixmap) as painter:
-        renderer.render(painter)
-    pixmap.setDevicePixelRatio(2)
-    return QIcon(pixmap)
+    # Keep the arrow in the heading itself. Qt would otherwise reserve its width on every child as well.
+    icon = QIcon()
+    width = _SECTION_ARROW + _SECTION_ICON_SIZE
+    for state, arrow in ((QIcon.State.On, "M-14 10h9l-4.5 5z"), (QIcon.State.Off, "M-11 7v10l5-5z")):
+        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-{_SECTION_ARROW} 0 {width} 24">'
+               f'<path d="{arrow}" fill="{MUTE}"/>'
+               f'<rect x="1" y="1" width="22" height="22" rx="5" fill="{ACCENT_SOFT}"/>'
+               f'<path d="{glyph}" fill="none" stroke="{ACCENT_HOVER}" stroke-width="1.65" '
+               f'stroke-linecap="round" stroke-linejoin="round"/></svg>')
+        pixmap = QPixmap(width * 2, _SECTION_ICON_SIZE * 2)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        with QPainter(pixmap) as painter:
+            QSvgRenderer(svg.encode()).render(painter)
+        pixmap.setDevicePixelRatio(2)
+        icon.addPixmap(pixmap, QIcon.Mode.Normal, state)
+    return icon
 
 
 class ModelTree(QTreeWidget):
@@ -446,8 +451,9 @@ class ModelTree(QTreeWidget):
             header.resizeSection(column, EYE_WIDTH)
         self.setColumnHidden(ISOLATE_COLUMN, True)
         self._isolated: str | None = None
-        self.setIndentation(12)
-        self.setIconSize(QSize(_SECTION_ICON_SIZE, _SECTION_ICON_SIZE))
+        self.setRootIsDecorated(False)
+        self.setIndentation(8)
+        self.setIconSize(QSize(_SECTION_ARROW + _SECTION_ICON_SIZE, _SECTION_ICON_SIZE))
         self.setMouseTracking(True)
         self.setObjectName("modelTree")
         self.parts_root = QTreeWidgetItem(["PARTS"])
@@ -463,7 +469,7 @@ class ModelTree(QTreeWidget):
             root.setFont(0, heading)
             root.setIcon(0, _section_icon(_SECTION_GLYPHS[root.text(0)]))
             root.setData(EYE_COLUMN, Qt.ItemDataRole.UserRole, SECTION_KEYS[root.text(0)])
-            root.setSizeHint(0, QSize(0, 44))
+            root.setSizeHint(0, QSize(0, 34))
             self.addTopLevelItem(root)
             root.setExpanded(True)
         self.joints_root.setHidden(True)
@@ -508,7 +514,7 @@ class ModelTree(QTreeWidget):
         rect = option.rect
         state = QStyle.StateFlag
         if not index.parent().isValid():
-            band = rect.adjusted(0, 5, 0, -5)
+            band = rect.adjusted(0, 2, 0, -2)
             painter.fillRect(band, QColor(ACCENT_TINT))
             painter.fillRect(band.x(), band.bottom(), band.width(), 1, QColor(BORDER_SOFT))
         elif self.selectionModel().isSelected(index):
@@ -531,7 +537,7 @@ class ModelTree(QTreeWidget):
             return
         cell = self.visualRect(index)
         size = self.thumbs.size
-        box = QRectF(cell.x() + 4, cell.y() + (cell.height() - size) / 2, size, size)
+        box = QRectF(cell.x(), cell.y() + (cell.height() - size) / 2, size, size)
         key = self.row_thumbs[name]
         pixmap = self.thumb_pixmaps.get(key) if key else None
         painter.save()
@@ -588,9 +594,11 @@ class ModelTree(QTreeWidget):
         parent.addChild(row)
         label = QLabel(html_text)
         label.setTextFormat(Qt.TextFormat.RichText)
-        label.setContentsMargins(4 + (self.thumbs.size + THUMB_GAP if kind in THUMB_KINDS else 0), 3, 4, 3)
+        label.setContentsMargins(self.thumb_room if kind in THUMB_KINDS else 0, 1, 4, 1)
+        if kind in THUMB_KINDS:
+            label.setMinimumHeight(self.thumbs.size)
         label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        row.setToolTip(0, tip)
+        row.setToolTip(0, f"{name}\n{tip}" if kind in THUMB_KINDS else tip)
         if not self._unattached:
             next_turn(self._attach_labels)
         self._unattached.append((row, label))
@@ -914,6 +922,11 @@ class ModelTree(QTreeWidget):
             self.visibilityToggled.emit(key)
             event.accept()
             return
+        # The whole section icon toggles the branch, independently of the child indentation.
+        if index.column() == 0 and not index.parent().isValid() and pos.x() < self.iconSize().width():
+            self.setExpanded(index, not self.isExpanded(index))
+            event.accept()
+            return
         super().mousePressEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 - Qt API
@@ -1000,8 +1013,7 @@ class ModelTree(QTreeWidget):
         elif inst.get("hold"):
             mark = f"&nbsp;&nbsp;{hold_html(inst['hold'])}"
         title = f"<b>{html.escape(name)}</b>&nbsp;&nbsp;{badge_html(prov, tag)}"
-        head = f"{title}{mark}"
-        badge = dfm_badge_html(item.get("dfm_summary"))
+        badge = ""
         detail = html.escape(" · ".join(filter(None, (source if name != source else "", provenance_detail(prov)))))
         tip = f"instance of {source}" + (f", placed by {inst['placed_by']}" if inst.get("placed_by") else "")
         if inst.get("hold"):
@@ -1023,10 +1035,10 @@ class ModelTree(QTreeWidget):
             detail = self._error_html(error)
             tip += f"\n{error}"
         else:
-            if badge:
-                head += f"&nbsp;&nbsp;{badge}"
-                title += f"&nbsp;&nbsp;{badge}"
+            if dfm := dfm_badge_html(item.get("dfm_summary")):
+                badge = f"&nbsp;&nbsp;{dfm}"
             detail = f'<span style="color:{MUTE}">{detail}</span>'
+        head = f"{title}{mark}{badge}"
         self._want_thumb(name, item if inst.get("ok") else {}, prov)
         self.instance_rows[name], self.instance_labels[name] = self._add_row(self.parts_root, name, "instance",
                                                                              f"{head}<br>{detail}", tip)
@@ -1036,9 +1048,11 @@ class ModelTree(QTreeWidget):
             fits = [(head, f"{head}{tail}")]
             words, dof = hold_parts(inst["hold"]) if inst.get("hold") else (mark.removeprefix("&nbsp;&nbsp;"), "")
             alone = mark.removeprefix("&nbsp;&nbsp;")
-            fits.append((alone, f"{title}<br>{alone}{tail}"))
+            if badge:  # a narrow panel can fit the DFM badge beside the mark instead of the name
+                fits.append((alone + badge, f"{title}<br>{alone}{badge}{tail}"))
+            fits.append((alone, f"{title}{badge}<br>{alone}{tail}"))
             if dof:
-                fits.append((words, f"{title}<br>{words}<br>{dof}{tail}"))
+                fits.append((words, f"{title}{badge}<br>{words}<br>{dof}{tail}"))
             self.instance_fit[name] = fits
 
     def _set_joints(self, joints: list[dict[str, Any]]) -> None:

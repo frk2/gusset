@@ -179,6 +179,8 @@ Use the following two calls in place of individual fetch, frame, lock and joint 
    to fix any errors. In place_group give each extra its own direction and `extras` entry, e.g.
    `{"spacer":{"target":"support/datum/axis","frame":"bottom","offset":10,"join":{"kind":"clamped","clamps":["bolt"]}}}`.
    Use the extra's instance name in `frames` too. Use one assembly note and one Show me covering the group.
+   Only edit the returned seats in `place_group`. For an existing support such as a sleeve that stays in
+   the design, use `edit_joint` separately. Omit `together` on corrections. The fitted group is preserved.
    For `propose_task` also give each removed mock and each added component a note with a short why.
 
 ### Other placements

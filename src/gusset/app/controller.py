@@ -709,7 +709,8 @@ class AppController(QObject):
                                    "missing": list(failed)})
             return {"intent": intent, "instances": seats, "collected": collected, "failed": failed,
                     "next": "Retry collect_group with the corrected list" if failed else
-                            "Call place_group once with comes_from for each instance and any frames and joint edits"}
+                            "Call place_group once with comes_from for each instance. Include all joins and offsets "
+                            "for these seats only. Adjust existing supports separately with edit_joint without together."}
 
         if not group or group.get("missing"):
             raise ServiceError("Finish collect_group with every part and the same intent before placing")
@@ -730,7 +731,8 @@ class AppController(QObject):
                                "mates": out["mates"]})
         return {**out, "intent": intent, "contents": contents, "components": replacements,
                 "removed_mocks": sorted(replacements.keys() - extras.keys()),
-                "review": "Give every removed mock and added component a note and why, plus one assembly note"}
+                "review": "Give every removed mock and added component a note and why, plus one assembly note. "
+                          "If a joint needs correction, omit together. Gusset retains the fitted group."}
 
     def _call_service(self, tool: str, args: dict[str, Any], service: ProjectService, agent: str | None = None) -> Any:
         tasks = self.tasks

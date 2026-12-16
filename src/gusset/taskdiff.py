@@ -577,9 +577,12 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
         kind = "added" if new and not gone else "removed" if gone and not new else "changed"
         loose.append({"label": str(note["n"]), "text": note["what"], "reason": note.get("why"), "kind": kind, "subjects": new + gone,
                       "instances": named})
+    # The assembly statements that place new parts or remove deleted ones are already
+    # represented by their bodies. Keep the file fallback for edits with no solved change.
+    placements = set(scene.get("after") or {}) ^ set(scene.get("before") or {})
     for f in r.get("files", []):
         path = f["path"]
-        if path in r.get("other", []) or path == "assembly.py" and not assembly.get("changes"):
+        if path in r.get("other", []) or (path == "assembly.py" and not assembly.get("changes") and not (placements & hide)):
             extra.append((reasons.get(path), word[f["status"]], path))
     for maker in r.get("makers", []):
         extra.append((reasons.get("maker:" + maker["id"]), "added", maker["name"]))

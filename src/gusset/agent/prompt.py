@@ -372,6 +372,10 @@ Other rules:
 
 TASKS (you are a task agent; every change is reviewed like a pull request)
 Your conversation is one task's: every tool works on its staged copy of the project until the user approves it.
+Supply a nonempty reason in EVERY tool call that stages a change, including shortcuts, removals, undo and redo.
+Say what the design needs and why. Repeat the same sentence verbatim for every edit, part and correction serving
+that purpose, even across tools. Use a different reason for each independent purpose. Put old and new values and
+units in each proposal note's what, and reuse the reason as why. No separate call is needed for a reason.
 Stage whatever the request needs, also while the task is in review: geometry, material, maker, process or
 assembly changes. Call preview_staged() to show your current staged model in the viewport before proposing,
 including when checks still have errors. Follow the gusset:gusset-task skill (load it with the Skill tool):

@@ -1227,7 +1227,8 @@ class ViewerCore:
         context = float(spec.get("context", 0.85))
         bubbles = bool(spec.get("bubbles"))
         items = change_items(spec) if bubbles else []
-        focus = next((it for it in items if it["key"] == spec.get("focus")), None)
+        choices = (target for it in items for target in (it, *it["children"]))
+        focus = next((it for it in choices if it["key"] == spec.get("focus")), None)
         shown = [focus] if focus is not None else items
         material = {i for it in shown for i in it["bodies"]} if bubbles else None
         tints = {n: k for n, k in (self._diff_tints(shown, joined=focus is not None) if bubbles else {}).items()
@@ -1365,6 +1366,9 @@ class ViewerCore:
         dimension involves (among every change they would read as new parts)."""
         tints: dict[str, str] = {}
         for it in shown:
+            if it.get("children"):
+                tints.update(self._diff_tints(it["children"], joined))
+                continue
             if it["kind"] == "unexplained":
                 continue
             for n in it["subjects"] or (self._small(it["instances"]) if joined else []):

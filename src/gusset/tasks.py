@@ -242,6 +242,16 @@ def what_changed(files: list[dict[str, str]]) -> dict[str, Any]:
     return {"parts": parts, "components": comps, "assembly": assembly, "other": other}
 
 
+def review_body(item: dict[str, Any]) -> dict[str, Any]:
+    """The thumbnail and identifying details still needed after the source has been removed."""
+    prov = item.get("provenance") or {}
+    box = (item.get("metrics") or {}).get("bbox") or {}
+    return {"brep_hash": item.get("brep_hash"), "box": [box["min"], box["max"]] if box.get("min") else None,
+            "provenance": {k: prov[k] for k in ("kind", "tag", "maker", "maker_name", "material", "process",
+                           "vendor", "part_number", "library", "spec", "description", "thickness", "size",
+                           "profile", "wall", "bar_diameter", "stock") if k in prov}}
+
+
 def snapshot(item: dict[str, Any] | None) -> dict[str, Any] | None:
     """What a report compares for one build of a part or component."""
     if not item:
@@ -249,6 +259,7 @@ def snapshot(item: dict[str, Any] | None) -> dict[str, Any] | None:
     prov = item.get("provenance") or {}
     out: dict[str, Any] = {"ok": bool(item.get("ok")), "tag": prov.get("tag"), "maker": prov.get("maker"),
                            "process": prov.get("process"), "material": prov.get("material")}
+    out.update(review_body(item))
     if not item.get("ok"):
         out["error"] = str(item.get("error") or "")[:300]
         return out
@@ -326,7 +337,18 @@ def diff_view(task_dir: Path, entry: dict[str, Any], **extra: Any) -> dict[str, 
     notes = entry.get("changes", [])
     prov = (entry.get("after") or entry.get("before") or {})
     out = {"part": entry["name"], "kind": entry.get("kind", "part"), "pins": [], "groups": [],
-           "provenance": {k: prov.get(k) for k in ("tag", "maker", "material", "process") if prov.get(k)}, **extra}
+           "status": entry.get("status"), "reason": entry.get("reason"),
+           "brep_hash": prov.get("brep_hash"), "box": prov.get("box"),
+           "provenance": prov.get("provenance") or {k: prov.get(k) for k in ("tag", "maker", "material", "process") if prov.get(k)}, **extra}
+    out["why"] = {str(c["n"]): c.get("why") for c in notes if c.get("n")}
+    before, after = entry.get("before") or {}, entry.get("after") or {}
+    if entry.get("status") == "modified":
+        fields = [f"{k} {before[k]} → {after[k]}" for k in ("maker", "material", "process")
+                  if before.get(k) and after.get(k) and before[k] != after[k]]
+        if before.get("size") and after.get("size"):
+            fields += [f"{axis} {a:g} → {b:g} mm" for axis, a, b in zip("XYZ", before["size"], after["size"], strict=False)
+                       if a != b]
+        out["measurements"] = fields
     if entry.get("status") == "added":
         # A new part has no geometric delta. Anchor its review notes to the body, not to individual features.
         # Older tasks kept a region for the whole solid, so its centroid can stand in for the saved anchor.
@@ -347,7 +369,10 @@ def diff_view(task_dir: Path, entry: dict[str, Any], **extra: Any) -> dict[str, 
             continue
         pin = g.get("pin", "?")
         side = "removed" if g.get("kind") == "removed" else "added"
-        look = {"kind": group_kind(g), "boxes": group_boxes(g, regions)}
+        measured = g.get("text", "")
+        if g.get("feature") and "mm" not in measured:
+            measured += " mm"
+        look = {"reason": g.get("reason"), "detail": measured, "kind": group_kind(g), "boxes": group_boxes(g, regions)}
         matched = [(i, note) for i, note in enumerate(notes)
                    if note.get("group") == g["id"] or (pin != "?" and note.get("n") == pin)]
         if matched:
@@ -641,6 +666,7 @@ class TaskManager:
         root = self.sandbox_root(task_id)
         sb = ProjectService(root, main.kernel)
         data.set_project(main.root)  # the UI's materials stay the project's
+        sb.history.staging = True
         sb.history.blobs = main.history.blobs  # content-addressed and shared: undo reaches applied steps
         sb.selection_provider = main.selection_provider
         sb.adopt_bridge_proposals(main)  # a variant proposed before the task opened can be used in it
@@ -792,6 +818,11 @@ class TaskManager:
 
         root = self.sandbox_root(task_id or self.open_id or "")
         h = hashlib.sha256()
+        tid = task_id or self.open_id
+        if tid and self.has_sandbox(tid):
+            reasons = self.sandbox(tid).history.reasons() | self._load(tid).get("reasons", {})
+            if reasons:
+                h.update(json.dumps(reasons, sort_keys=True).encode())
         for staged in (STAGED, STAGED_SKILLS):
             if (root / staged).is_file():
                 h.update(_sha((root / staged).read_bytes()).encode())
@@ -886,6 +917,7 @@ class TaskManager:
         builds and diff, the assembly's changes, the notes numbered and matched) and what its checks need. The
         scratchpad's live view uses it too (``rev`` 0, before anything is proposed)."""
         tid = task["id"]
+        reasons = sb.history.reasons() | task.get("reasons", {})
         touched = what_changed(files)
         touched_all = {**touched["parts"], **touched["components"]}
         names = sorted(n for n, s in {**touched["parts"], **touched["components"]}.items() if s != "deleted")
@@ -911,11 +943,20 @@ class TaskManager:
                          "after": snapshot(built.get(name)) if status != "deleted" else None,
                          "changes": [{k: c[k] for k in ("what", "why", "mark", "where") if c.get(k)}
                                      for c in mine]}
+                paths = [f["path"] for f in files if f["path"].startswith(f"components/{name}/")
+                         or Path(f["path"]).parent == Path("parts") and Path(f["path"]).stem == name]
+                entry["reason"] = next((reasons[p] for p in paths if p in reasons), "")
                 # Keep a new part's build too, even though there is no prior geometry to compare.
                 entry["diff"] = self._diff_part(task["id"], rev, name,
                                                 main.results.get(name) if status != "added" else None,
                                                 built.get(name) if status != "deleted" else None, mine,
                                                 addition=status == "added")
+                for g in (entry["diff"] or {}).get("groups", []):
+                    feature = g.get("feature") or {}
+                    for value in (feature.get("to"), feature.get("from")):
+                        if value is not None and (purpose := reasons.get(f"parts/{name}.py:{value:g}")):
+                            g["reason"] = purpose
+                            break
                 entries.append(entry)
         unexplained, no_change = self._number(entries, notes)
         names_known = {e["name"] for e in entries}
@@ -924,6 +965,8 @@ class TaskManager:
                                                                             **touched["components"]})
         placed = {i["placed_by"]: i["name"] for i in (after_asm or {}).get("instances", []) if i.get("placed_by")}
         for change in asm_changes:
+            change["reason"] = (reasons.get("assembly:" + change["name"]) or
+                                reasons.get("assembly.py", ""))
             if change["kind"] == "joint" and change["name"] in placed:
                 change["placed"] = placed[change["name"]]
         asm_names = {n for c in asm_changes for n in (c["name"], *c["instances"])}
@@ -962,7 +1005,7 @@ class TaskManager:
                          "changes": asm_changes,
                          "notes": [{k: c[k] for k in ("n", "what", "why", "mark", "changes") if c.get(k)}
                                    for c in numbered]},
-            "scene": scene,
+            "scene": scene, "reasons": reasons,
             "join_groups": [g for g in self.join_groups(tid) if len(g["parts"]) > 1
                             and set(g["parts"]) <= scene["after"].keys() & g.get("mates", {}).keys()],
             "welds": {side: capture_welds(asm, self.task_dir(tid), affected=weld_instances)
@@ -1026,6 +1069,9 @@ class TaskManager:
         d = self.task_dir(task_id)
         for c in changes:
             for b in c["bodies"]:
+                results = main.results if b["kind"] == "removed" else sb.results
+                if item := results.get(b["source"]):
+                    b.update(review_body(item))
                 brep = b.pop("brep", None)
                 side = "before" if b["kind"] == "removed" else "after"
                 fname = f"r{rev}-{b['source']}-{side}.brep"
@@ -1310,6 +1356,13 @@ class TaskManager:
         return task
 
     # ------------------------------------------------------------------ cards
+    def note_reason(self, task_id: str, key: str, reason: str) -> None:
+        """Skills and manufacturers are staged outside project history."""
+        with self._lock:
+            task = self._load(task_id)
+            task.setdefault("reasons", {})[key] = reason
+            self._save(task)
+
     def note_use(self, task_id: str | None, names: list[str], use: str, title: str = "") -> None:
         """What the agent said a part it added is called in plain English (a tool's ``title``) and does (its ``use``):
         the viewport's guided assembly shows them in the part's bubble (app/incoming.py). Kept with the task

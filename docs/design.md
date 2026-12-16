@@ -2074,8 +2074,8 @@ scratchpad, so an agent never names something the user cannot find. Only the cod
   leaves a "Diff updated" card with Show diff › and its Show me pills in the agent's conversation, and the task's
   pinned review bar has **Diff**, a toggle: while the diff shows it reads Hide diff and a click hides it (Esc too).
   The conversation's header has no button for it. Shown, the bar above the viewport has the blue Diff
-  tag, its title, the diff's modes (Overlay, Before, After) and Hide diff (Esc); the list beside it has STAGED
-  CHANGES and FROM THE AGENT (its Show me's). Hide, or previewing another task, puts back what the viewport showed.
+  tag, its title, the diff's modes (Overlay, Before, After) and Hide diff (Esc); the list beside it groups the staged changes by purpose.
+  A group’s Show me explanation appears with that purpose. Independent views keep their own links. Hide, or previewing another task, puts back what the viewport showed.
   A shown diff refreshes in place when its agent stages more, proposes or writes it again. The main agent's has no
   review bar: its card reads "Show me's updated" with Show ›. It has nothing to compare, so no bar above the viewport
   either (asked for by Faraz on 2026-12-11: "remove the big show me's bar from the top and move its Hide into the
@@ -2375,6 +2375,14 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   crowded points with arrows back to each changed feature, including every hole in a repeated pattern.
   Mark up works on the diff: marks pick faces of the part's shown build. Clicking a report picture
   opens that part's diff straight into markup.
+- **Reasons** (2026-12-16). Each staging tool takes a nonblank `reason` in the same call. A task agent
+  repeats that explanation across edits, additions, removals and corrections for the same purpose.
+  A missing reason fails before staging. Direct edits use the purpose of the chosen UI command. Sandbox
+  history keeps the purpose per file and named assembly statement, including through undo and redo.
+  A revision keeps these reasons, the before and after values, part details and thumbnail keys. Older
+  records use available notes and group intents, and identify missing explanations. A group starts with
+  its purpose and a numbered Show me control. The changed, added and removed parts beneath have separate
+  fly-ins, including the saved before geometry of a removal. Report notes keep their own numbering.
 - **The change list** (`taskdiff.change_items`, `app/diff_view.py` `DiffList`, 2026-12-06). In the app a diff
   (a task's, one part's of a task, or ⇄ Versions) does not write its notes on the model: a light list beside the
   viewport has one row per report note, numbered as the report numbers it (one `?` row per change no note

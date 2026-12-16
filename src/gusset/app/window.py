@@ -474,6 +474,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.center)
 
         self.tree = ModelTree()
+        self.diff_list.set_thumbnails(self.tree.thumbs)
         self.tree.thumbs.kernel = self.controller.kernel  # each part's thumbnail beside its name renders there
         self.tree_dock = self._dock("Model", self.tree, Qt.DockWidgetArea.LeftDockWidgetArea, 260)
         self.agent = AgentPanel()

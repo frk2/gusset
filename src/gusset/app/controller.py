@@ -18,6 +18,7 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
 
 from ..activity import LOG
 from ..agent.control import ControlServer
+from ..history import stage_reason
 from ..kernel.client import KernelClient
 from ..scratchpad import MAIN, ScratchpadError, Scratchpads, agent_key
 from ..service import ProjectService, ServiceError
@@ -544,8 +545,16 @@ class AppController(QObject):
         key = f"agent:{threading.get_ident()}"
         LOG.set_now(key, what)
         t0 = time.perf_counter()
+        args = dict(args)
+        reason = args.pop("reason", None)
+        token = stage_reason.set(" ".join(reason.split()) if isinstance(reason, str) else "")
         try:
+            if reason is not None and not stage_reason.get() and is_mutating(tool, args):
+                raise ServiceError(f"{tool} needs a reason. Explain why the change is needed.")
             out = self._call_tool(tool, args)
+            if tool in ("skill_save", "skill_remove", "add_maker") and self.tasks:
+                target_key = ("maker:" + out["maker"]["id"] if tool == "add_maker" else "skill:" + args["name"])
+                self.tasks.note_reason(agent or self.tasks.open_id, target_key, stage_reason.get() or change_words(tool, args))
         except (ServiceError, TaskError, ScratchpadError) as exc:  # the agent's request refused: it is told why
             LOG.warn("agent", f"{what} refused: {exc}")
             raise
@@ -556,6 +565,7 @@ class AppController(QObject):
             LOG.info("agent", f"{what} ({_took(t0)})")
             return out
         finally:
+            stage_reason.reset(token)
             LOG.set_now(key, None)
 
     def _call_tool(self, tool: str, args: dict[str, Any]) -> Any:

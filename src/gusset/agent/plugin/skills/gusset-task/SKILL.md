@@ -402,6 +402,13 @@ that changes the geometry, ask one short question before you change anything.
 
 ## 2. Stage the edits
 
+Include `reason` in **every** call that stages anything, even a shortcut, option, undo, removal or correction.
+Say why the design needs it, for example `reason="Keep the cable clear of the mounting screws."`.
+Reuse that exact sentence for all changes with that purpose, including the related parts, joints and fasteners.
+Use a different reason for an independent change. The group’s `intent` is its short title during assembly.
+The reason can be longer. Put the reason in each corresponding proposal note’s `why` and the old and new
+values with units in `what`. No extra call is needed.
+
 Make the changes with the normal tools. Keep the task to what the user asked for: no drive-by
 refactors, renames or style changes. Every file you touch shows up in the review. If you are unsure
 of the current state, read the part (`read_part`) or the assembly (`list_assembly`) before you edit.

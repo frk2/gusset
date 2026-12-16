@@ -26,9 +26,10 @@ def test_task_diff_lists_full_notes_and_bubbles_every_hole(qtbot, demo_project, 
     w = open_window(qtbot, demo_project)
     w.resize(1600, 1000)
     call = w.controller.call_tool
-    call("edit_part", {"name": "bracket", "find": "result = sm.part()",
+    call("edit_part", {"name": "bracket", "reason": "Vent the enclosure.", "find": "result = sm.part()",
                        "replace": "sm.hole(3.5, at=[(16, -10), (16, 10)], on=base)\nresult = sm.part()"})
-    call("edit_part", {"name": "bracket", "find": "sm.hole(8.5,", "replace": "sm.hole(10.5,"})
+    call("edit_part", {"name": "bracket", "reason": "Clear the cable gland.",
+                       "find": "sm.hole(8.5,", "replace": "sm.hole(10.5,"})
     long_note = "Two vent holes Ø3.5 in the base, 20 mm apart, open above the mounting surface"
     call("propose_task", {"title": "Bracket ventilation and cable opening", "changes": [
         {"part": "bracket", "what": long_note},
@@ -48,6 +49,7 @@ def test_task_diff_lists_full_notes_and_bubbles_every_hole(qtbot, demo_project, 
     core = w.viewer.core
     assert [(it["label"], it["text"]) for it in w.diff_list.items] == [
         ("1", long_note), ("2", "Cable hole Ø8.5 → Ø10.5")]
+    assert [it["reason"] for it in w.diff_list.items] == ["Vent the enclosure.", "Clear the cable gland."]
     assert w.diff_list.isVisible() and w.diff_list.count.text() == "2 changes"
     assert not core.diff_callouts.balloons  # no captions on the model: a numbered bubble at every hole
     assert sorted(b.label for b in core.diff_callouts.bubbles) == ["1", "1", "2"]
@@ -178,3 +180,64 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
     (evidence_dir / "task-diff-spec.json").write_text(json.dumps(
         {"groups": spec["groups"], "pins": spec["pins"], "hide": spec["hide"], "agent_render": render["result"]
          if isinstance(render["result"], str) else "image"}, indent=1, ensure_ascii=False), encoding="utf-8")
+
+
+@pytest.mark.pr_ui
+def test_reason_groups_and_member_flights(qtbot, demo_project, fake_cli, evidence_dir, monkeypatch):
+    """One purpose spanning a part, a removal and a purchase. Another moves a joint."""
+    import os
+
+    from gusset.service import ServiceError
+    from tests.ui.test_incoming_ui import _call
+
+    w = open_window(qtbot, demo_project)
+    w.resize(1540, 980)
+    tasks = w.controller.tasks
+    tasks.start("Make room for a cable")
+    qtbot.waitUntil(lambda: w.controller.preview_id == "T-1", timeout=60000)
+    why = ("Give the cable gland room to pass through the bracket and clear the mounting hardware. "
+           "Use a shorter screw so the cable jacket cannot rub against its tip.")
+    with pytest.raises(ServiceError, match="reason"):
+        _call(qtbot, w, "remove", name="screw_2", reason="   ")
+    assert not tasks.changed_files()
+    _call(qtbot, w, "edit_part", name="bracket", find="sm.hole(8.5,", replace="sm.hole(10.5,", reason=why)
+    _call(qtbot, w, "remove", name="screw_2", reason=why)
+    _call(qtbot, w, "place", component="shcs/M5-0.8", choices={"length": 10}, name="short_screw",
+          title="Socket screw", use="holds the bracket down", target="bracket/face/11", comes_from="above",
+          intent="Secure the bracket", reason=why)
+    _call(qtbot, w, "edit_joint", name="shaft_spin", offset=-3, comes_from="above",
+          intent="Seat the shaft", reason="Align the shaft with the bearing.")
+    w.show_scratchpad("T-1")
+    panel = w.diff_list
+    qtbot.waitUntil(lambda: w.diff is not None and panel.isVisible(), timeout=30000)
+    assert len(panel.items) == 2, [(it["reason"], it["text"]) for it in panel.items]
+    mixed = next(it for it in panel.items if it["reason"] == why)
+    assert {m["kind"] for m in mixed["children"]} == {"added", "removed", "changed"}
+    assert any("offset Z -2 → -3 mm" in m["text"] for it in panel.items for m in it["children"])
+    row = next(r for key, _, r in panel.rows if key == mixed["key"])
+    assert "Ø8.5 → Ø10.5 mm" in row.members[0].text.text()
+    pictures = [b for b in row.members if b.image_key]
+    assert len(pictures) >= 3
+    qtbot.waitUntil(lambda: all(not b.picture.pixmap().isNull() for b in pictures), timeout=10000)
+    for width in (218, 300):
+        panel.setFixedWidth(width)
+        qtbot.wait(120)
+        panel.grab().save(str(evidence_dir / f"reasons-{width}.png"))
+        assert row.text.height() >= row.text.heightForWidth(row.text.width())
+    video = os.environ.get("GUSSET_GUIDE_VIDEO")
+    if video:
+        monkeypatch.setenv("GUSSET_REDUCED_MOTION", "0")
+        qtbot.wait(1000)
+    for name in ("bracket", "screw_2", "short_screw"):
+        child = next(m for m in mixed["children"] if m["subjects"] == [name])
+        button = next(b for b in row.members if b.key == child["key"])
+        qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+        core = w.viewer.core
+        assert core.diff_focus_about == [name] and core.diff_focus_box is not None
+        if video:
+            qtbot.wait(2000)
+    qtbot.mouseClick(row.pill, Qt.MouseButton.LeftButton)
+    assert {"bracket", "screw_2", "short_screw"} <= set(core.diff_focus_about)
+    if video:
+        qtbot.wait(2000)
+    w.close()

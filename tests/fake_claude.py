@@ -109,11 +109,16 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
     calls = record.setdefault("tool_calls", [])
 
     async with Client(params) as client:
-        tools = sorted(t.name for t in (await client.list_tools()).tools)
+        available = (await client.list_tools()).tools
+        staging = {t.name for t in available if "reason" in t.input_schema.get("properties", {})}
+        tools = sorted(t.name for t in available)
         record["tools"] = tools
 
         async def call(name: str, args: dict) -> tuple[bool, dict | str]:
             args = with_way(name, args)
+            if name in staging:
+                reason = args.get("intent") or args.get("use") or f"Fit {args.get('name') or name} for this request"
+                args = {"reason": reason, **args}
             tid = f"toolu_{uuid.uuid4().hex[:12]}"
             emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": tid, "name": f"mcp__gusset__{name}", "input": args}]}})
             result = await client.call_tool(name, args)

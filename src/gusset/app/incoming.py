@@ -1014,6 +1014,10 @@ class LiveChanges:
         for q in self.queue:
             n = q["name"]
             if q["kind"] == "arrive" and n in sources:
+                # A held download has no visible step. Only the eventual group gets a number.
+                seen = self.seen[q["task"]]
+                if n in seen:
+                    seen.remove(n)
                 self.collecting[n] = q
                 continue
             if q.get("group") or n not in plans:
@@ -1031,7 +1035,7 @@ class LiveChanges:
             if all(self.collecting.get(p, {}).get("kind") == "join" for p in parts):
                 head, *others = [self.collecting.pop(p) for p in parts]
                 seen = self.seen[head["task"]]
-                seen[:] = [p for p in seen if p not in parts[1:] and p not in sources - set(parts)]
+                seen[:] = [p for p in seen if p not in parts[1:]]
                 if parts[0] not in seen:
                     seen.append(parts[0])
                 ready.append(dict(head, others=others, group=group))

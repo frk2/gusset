@@ -700,6 +700,7 @@ ASSEMBLY.rigid("ring_seat", frame("rail", "side_nx"), frame("ring", "seat"), off
         move = [core.drawn_at[n].Value(i, 4) - core.placed(n).Value(i, 4) for i in (1, 2, 3)]
         assert (move[0] < 0 if n in {"west", "backing"} else move[0] > 0) and math.hypot(*move[1:]) < 1e-5
     bubble = core.guide_overlay.bubble
+    assert bubble["step"] == 1
     assert "3 × Flanged bronze sleeve bearing" in bubble["use"] and "Hardened axial thrust collar" in bubble["use"]
     for width in (640, 1100):
         runs = core.guide_overlay.layout(None, width, 720, 1)["runs"]

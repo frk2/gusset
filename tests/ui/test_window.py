@@ -333,8 +333,9 @@ def test_model_tree_section_and_full_row_selection(qtbot, demo_project, fake_cli
 
     rect = tree.visualItemRect(row)
     assert pixel(1, rect.center().y()) == QColor(theme.ACCENT)
-    y = rect.bottom() - 1  # inside the label, below the secondary text
-    assert pixel(rect.left() + 6, y) == QColor(theme.ACCENT_SOFT)
+    # Sample the transparent gap between thumbnail and text, clear of image edges at fractional scale.
+    y = rect.center().y()
+    assert pixel(rect.left() + tree.thumb_room - 3, y) == QColor(theme.ACCENT_SOFT)
     assert pixel(viewport.width() - 2, y) == QColor(theme.ACCENT_SOFT)
 
     heading = tree.visualItemRect(root)

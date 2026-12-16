@@ -46,6 +46,8 @@ class Balloon:
     rect: QRectF
     unexplained: bool = False
     addition: bool = False
+    member: str | None = None
+    highlighted: bool = False
 
     def tail(self, anchor: QPointF) -> QPointF:
         """The nearest point on the balloon, where the arrow starts."""
@@ -72,7 +74,7 @@ def _crosses(rect: QRectF, a: QPointF, b: QPointF) -> bool:
 
 
 def place_balloons(anchors: list[tuple[QPointF, ...]], sizes: list[tuple[float, float]], viewport: QRectF,
-                   reserved: QRectF, scale: float) -> list[QRectF | None]:
+                   reserved: QRectF, scale: float, *, nearby: bool = False) -> list[QRectF | None]:
     """Place variable-size boxes just outside their own targets, clear of all targets and other boxes."""
     pad, gap = 4 * scale, 9 * scale
     area = viewport.adjusted(pad, pad, -pad, -pad)
@@ -110,6 +112,8 @@ def place_balloons(anchors: list[tuple[QPointF, ...]], sizes: list[tuple[float, 
                                at(right, below), at(left, below), at(right, reserved.bottom() + pad)))
 
         def score(r: QRectF, group=group, center=QPointF(x, y)) -> tuple[int, float, float]:
+            if nearby:  # no leader to route, keep the name next to its own part
+                return 0, (r.center() - center).manhattanLength(), 0
             hidden = sum(_crosses(r, a, b) for a, b in leaders)
             hidden += sum(_crosses(b, _nearest(r, anchor), anchor) for b in blocked for anchor in group)
             covered = r.intersected(footprint)
@@ -299,9 +303,11 @@ class DiffCallouts:
         self.pins: list[tuple[str | None, dict[str, Any], list[gp_Pnt]]] = []
         self.balloons: list[Balloon] = []
         self.bubbles: list[Bubble] = []  # the change list's numbered bubbles (pins with ``bubble``: their kind)
+        self.hovered: str | None = None
         self._scale = 0
 
     def clear(self) -> None:
+        self.hovered = None
         self.pins.clear()
         self._replace([], 0)
 
@@ -316,6 +322,7 @@ class DiffCallouts:
         if all(pin.get("bubble") for _, pin, _ in self.pins):
             self._update_bubbles(camera, viewport, reserved, scale)
             return
+        members = bool(self.pins[0][1].get("member"))
         size = max(11, round(14 * scale))
         groups = {}
         for index, (part, pin, points) in enumerate(self.pins):
@@ -329,6 +336,7 @@ class DiffCallouts:
                 x, y = round((p.X() + 1) * width / 2), round((1 - p.Y()) * height / 2)
                 if viewport.contains(x, y):
                     anchors[x, y] = None
+        names = [part if members else None for part, (_, anchors, _) in groups.items() if anchors]
         visible = [(tuple(QPointF(x, y) for x, y in anchors), notes, addition)
                    for notes, anchors, addition in groups.values() if anchors]
         anchors = [points for points, _, _ in visible]
@@ -345,10 +353,11 @@ class DiffCallouts:
             ]
             sizes = [(max(_width(line, size) for line in lines) + 18 * scale,
                       len(lines) * (size + 4 * scale) + 6 * scale) for lines in captions]
-            rects = place_balloons(anchors, sizes, viewport, reserved, scale)
-            balloons = [Balloon(lines, points, rect, any(notes.values()), addition)
-                        for lines, (points, notes, addition), rect
-                        in zip(captions, visible, rects, strict=True) if rect is not None]
+            rects = place_balloons(anchors, sizes, viewport, reserved, scale, nearby=members)
+            balloons = [Balloon(lines, points, rect, any(notes.values()), addition, name,
+                                members and name == self.hovered)
+                        for lines, (points, notes, addition), rect, name
+                        in zip(captions, visible, rects, names, strict=True) if rect is not None]
             if len(balloons) > len(best):
                 best = balloons
             if len(best) == len(visible):
@@ -430,16 +439,16 @@ class DiffCallouts:
         self._structure()
         light = _fill(self.structure, CURRENT.surface)
         for balloon in balloons:
-            for point in balloon.anchors:
+            for point in (() if balloon.member else balloon.anchors):
                 _arrow(light, balloon.tail(point), point, scale, outline=1.0)
-        styled = [([b for b in balloons if b.addition == addition], fill, ink)
+        styled = [([b for b in balloons if (b.addition or b.highlighted) == addition], fill, ink)
                   for addition, fill, ink in ((False, CURRENT.text, CURRENT.surface),
                                               (True, CURRENT.accent_hover, CURRENT.on_accent))]
         for group_balloons, fill, _ in styled:
             if group_balloons:
                 leader = _fill(self.structure, fill)
                 for balloon in group_balloons:
-                    for point in balloon.anchors:
+                    for point in (() if balloon.member else balloon.anchors):
                         _arrow(leader, balloon.tail(point), point, scale)
         for missing, token in ((False, CURRENT.surface), (True, CURRENT.notice_border)):
             border = _fill(self.structure, token)

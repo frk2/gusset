@@ -474,6 +474,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.center)
 
         self.tree = ModelTree()
+        self.diff_list.set_thumbnails(self.tree.thumbs)
         self.tree.thumbs.kernel = self.controller.kernel  # each part's thumbnail beside its name renders there
         self.tree_dock = self._dock("Model", self.tree, Qt.DockWidgetArea.LeftDockWidgetArea, 260)
         self.agent = AgentPanel()
@@ -4854,6 +4855,12 @@ class MainWindow(QMainWindow):
         self.end_show_me()
         if self.diff.get("focus") == key:
             return
+        # A removed body has no After, and a new one has no Before.
+        if key and key.startswith("member:"):
+            kind = next((m["kind"] for it in self.diff_list.items for m in it["children"] if m["key"] == key), None)
+            if (self.diff["mode"], kind) in (("after", "removed"), ("before", "added")):
+                self.diff["mode"] = "overlay"
+                self.diff_bar.set_mode("overlay")
         self.diff["focus"] = key
         self.diff_list.set_focus(key)
         start = core.camera()

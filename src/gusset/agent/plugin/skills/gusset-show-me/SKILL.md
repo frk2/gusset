@@ -23,7 +23,9 @@ the main agent's go when it writes others or the user starts a new chat.
 
 ## Show me's
 
-Use one view per assembly group. Give its shared intent as the label and list the members in `parts`.
+Give the design reason when staging each change. Repeat it across the whole group.
+A view is optional for a task that only needs its reason and measured changes. Use it to illustrate
+something extra, such as a clearance. Use one view per assembly group. Give its shared intent as the label and list the members in `parts`.
 A task view naming one member also frames the rest of its group. Keep unrelated jobs in separate views.
 
 A Show me is a point of interest that explains one thing. Each one is a blue **Show me** pill in your conversation

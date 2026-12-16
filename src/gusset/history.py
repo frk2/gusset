@@ -20,13 +20,19 @@ transaction touches it, and either commits (one step with every changed file) or
 
 from __future__ import annotations
 
+import ast
 import datetime as dt
 import hashlib
 import json
 import os
 import threading
+from collections import Counter
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
+
+# One tool can commit several transactions. Concurrent tasks and hand edits must not share its purpose.
+stage_reason: ContextVar[str] = ContextVar("stage_reason", default="")
 
 LOG_VERSION = 1
 MAX_STEPS = 500
@@ -78,6 +84,7 @@ class History:
         self.blobs = self.dir / "blobs"
         self.log_path = self.dir / "log.json"
         self._lock = threading.RLock()
+        self.staging = False
         self.listeners: list = []  # told each new step (the part versions link to it)
 
     # ---------------------------------------------------------------- storage
@@ -160,6 +167,76 @@ class History:
                     "redo": steps[head]["title"] if head < len(steps) else None,
                     "steps": list(reversed(rows))[:limit]}
 
+    def reasons(self) -> dict[str, str]:
+        """Purpose of each staged file and named assembly statement, independent of the undo limit."""
+        with self._lock:
+            return self._load().get("reasons", {})
+
+    def _changed_numbers(self, file):
+        """Literal sizes introduced or removed by this edit. Never execute a part in the app."""
+        def numbers(sha):
+            if not sha:
+                return Counter()
+            return Counter(n.value for n in ast.walk(ast.parse(self.blob(sha)))
+                           if isinstance(n, ast.Constant) and type(n.value) in (int, float))
+
+        try:
+            a, b = numbers(file["before"]), numbers(file["after"])
+        except (SyntaxError, ValueError, HistoryError):
+            return set()
+        return (a - b).keys() | (b - a).keys()
+
+    def _stage(self, doc, step, action="edit"):
+        if not self.staging:
+            return
+        from .assembly.source import statements
+
+        reasons = doc.setdefault("reasons", {})
+        if action == "undo" and "previous_reasons" in step:
+            for key, previous in step["previous_reasons"].items():
+                if previous:
+                    reasons[key] = previous
+                else:
+                    reasons.pop(key, None)
+            return
+        if action == "redo" and "reason" in step:
+            reasons.update(dict.fromkeys(step["previous_reasons"], step["reason"]))
+            return
+        # The UI's direct actions have no agent. Use the purpose of the chosen command.
+        title = step["title"]
+        verb, _, target = title.partition(" ")
+        purpose = {"drag": f"Keep {target} in the position you chose.",
+                   "dimension": f"Record the requested dimension {target}.",
+                   "constraint": f"Hold the requested relation {target}.",
+                   "place": f"Include {target} in the assembly.",
+                   "import": f"Use the imported model in the assembly · {target}",
+                   "move": f"Make {target} easier to read.",
+                   "rename": f"Use the new name for {target}.",
+                   "remove": f"Drop {target} from the design."}
+        if verb in ("point", "line", "plane", "axis") or verb.isdigit():
+            manual = f"Use {title} as a reference for the assembly."
+        else:
+            manual = purpose.get(verb, f"Apply your edit · {title}")
+        reason = stage_reason.get() or (manual if action == "edit" else f"{action.title()} {title}")
+        keys = {f["path"] for f in step["files"]}
+        for f in step["files"]:
+            if f["path"].startswith("parts/") and f["path"].endswith(".py") and f["before"] and f["after"]:
+                keys.update(f"{f['path']}:{n:g}" for n in self._changed_numbers(f))
+            if f["path"] != "assembly.py":
+                continue
+            def named(sha):
+                text = self.blob(sha).decode("utf-8") if sha else ""
+                return {s.name: text[s.start:s.end] for s in statements(text)}
+            try:
+                a, b = named(f["before"]), named(f["after"])
+            except (ValueError, HistoryError):
+                continue  # a broken old assembly can still be repaired
+            keys.update("assembly:" + n for n in a.keys() | b.keys() if a.get(n) != b.get(n))
+        if action == "edit":
+            step["previous_reasons"] = {key: reasons.get(key) for key in sorted(keys)}
+            step["reason"] = reason
+        reasons.update(dict.fromkeys(keys, reason))
+
     def record(self, title: str, files: dict[str, tuple[bytes | None, bytes | None]], kind: str = "edit",
                info: dict[str, Any] | None = None) -> dict[str, Any] | None:
         """Add a step: ``files`` maps a project-relative path to (before, after) bytes (None = no
@@ -179,6 +256,7 @@ class History:
                                for rel, (b, a) in sorted(changed.items())]}
             if info:
                 entry["info"] = info
+            self._stage(doc, entry)
             steps.append(entry)
             if len(steps) > MAX_STEPS:
                 steps = steps[-MAX_STEPS:]
@@ -213,6 +291,7 @@ class History:
             self._check(step, "after", force)
             for f in step["files"]:
                 self._restore(f["path"], f["before"])
+            self._stage(doc, step, "undo")
             doc["head"] -= 1
             self._save(doc)
             return step
@@ -227,6 +306,7 @@ class History:
             self._check(step, "before", force)
             for f in step["files"]:
                 self._restore(f["path"], f["after"])
+            self._stage(doc, step, "redo")
             doc["head"] += 1
             self._save(doc)
             return step

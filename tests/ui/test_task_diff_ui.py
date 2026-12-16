@@ -1,7 +1,7 @@
 """The whole-task diff in the app: a task that changes two parts and the assembly (a joint's value, a fastener
 removed) shows its assembly changes on the report with the note numbers; Diff in the Tasks tab shows every
-part the task touched in place, the instances it moved or removed, the list of changes beside the viewport and a
-numbered bubble for each on the model, and the rest of the assembly dimmed; a change clicked in the list is shown
+part the task touched in place, the list of changes beside the viewport and the rest of the assembly dimmed.
+A group shows names for its visible members. A change clicked in the list is shown
 alone and framed; the diff's view is an ordinary viewport (selection, Measure, Dimension, the reference tools);
 there is no part navigation in the diff; marks pick the diffed parts' faces; the agent's render_view(diff="T-1")
 draws the captions and outlines. Runs against the mock CLI (tests/fake_claude.py)."""
@@ -22,13 +22,14 @@ pytestmark = pytest.mark.gl
 
 
 @pytest.mark.pr_ui
-def test_task_diff_lists_full_notes_and_bubbles_every_hole(qtbot, demo_project, fake_cli, evidence_dir):
+def test_task_diff_lists_full_notes_without_covering_holes(qtbot, demo_project, fake_cli, evidence_dir):
     w = open_window(qtbot, demo_project)
     w.resize(1600, 1000)
     call = w.controller.call_tool
-    call("edit_part", {"name": "bracket", "find": "result = sm.part()",
+    call("edit_part", {"name": "bracket", "reason": "Vent the enclosure.", "find": "result = sm.part()",
                        "replace": "sm.hole(3.5, at=[(16, -10), (16, 10)], on=base)\nresult = sm.part()"})
-    call("edit_part", {"name": "bracket", "find": "sm.hole(8.5,", "replace": "sm.hole(10.5,"})
+    call("edit_part", {"name": "bracket", "reason": "Clear the cable gland.",
+                       "find": "sm.hole(8.5,", "replace": "sm.hole(10.5,"})
     long_note = "Two vent holes Ø3.5 in the base, 20 mm apart, open above the mounting surface"
     call("propose_task", {"title": "Bracket ventilation and cable opening", "changes": [
         {"part": "bracket", "what": long_note},
@@ -48,9 +49,10 @@ def test_task_diff_lists_full_notes_and_bubbles_every_hole(qtbot, demo_project, 
     core = w.viewer.core
     assert [(it["label"], it["text"]) for it in w.diff_list.items] == [
         ("1", long_note), ("2", "Cable hole Ø8.5 → Ø10.5")]
+    assert [it["reason"] for it in w.diff_list.items] == ["Vent the enclosure.", "Clear the cable gland."]
     assert w.diff_list.isVisible() and w.diff_list.count.text() == "2 changes"
-    assert not core.diff_callouts.balloons  # no captions on the model: a numbered bubble at every hole
-    assert sorted(b.label for b in core.diff_callouts.bubbles) == ["1", "1", "2"]
+    assert not core.diff_callouts.pins
+    assert len(core._item_anchors(core.diff_items[0])) == 2
     tip = w.diff_list.list.item(0).toolTip()
     assert long_note in tip
     assert w.findChild(QWidget, "diffSide") is None
@@ -103,7 +105,7 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
     assert {"bracket", "knob"} <= set(core._diff_swapped)
     rows = [(it["label"], it["kind"]) for it in w.diff_list.items]
     assert rows[:4] == [("1", "changed"), ("2", "added"), ("3", "changed"), ("4", "removed")], rows
-    assert {b.label for b in core.diff_callouts.bubbles} >= {"1", "2", "3", "4"}
+    assert not core.diff_callouts.pins
     assert not w.diff_bar.mode_buttons["side"].isVisible()  # side by side is for one part
     assert w.findChild(QWidget, "diffSide") is None
     assert w.findChild(QWidget, "diffScope_part") is None
@@ -128,7 +130,7 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
     w.diff_list.step(1)
     assert w.diff["focus"] == "4"
     w._escape()  # back to every change (Esc again leaves the diff)
-    assert w.diff["focus"] is None and core.diff_callouts.bubbles and not w.diff_list.all.isVisible()
+    assert w.diff["focus"] is None and not core.diff_callouts.pins and not w.diff_list.all.isVisible()
 
     # 2c. the diff's view is an ordinary viewport: a click selects the knob's shown build as the knob; Measure picks it
     x, y = w.viewer.point_to_widget("knob", (0, 0, 12)).toTuple()
@@ -178,3 +180,120 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
     (evidence_dir / "task-diff-spec.json").write_text(json.dumps(
         {"groups": spec["groups"], "pins": spec["pins"], "hide": spec["hide"], "agent_render": render["result"]
          if isinstance(render["result"], str) else "image"}, indent=1, ensure_ascii=False), encoding="utf-8")
+
+
+@pytest.mark.pr_ui
+def test_reason_groups_and_member_flights(qtbot, demo_project, fake_cli, evidence_dir, monkeypatch):
+    """One purpose spanning a part, a removal and a purchase. Another moves a joint."""
+    import os
+
+    from gusset.agent.control import ControlClient, ControlError
+    from gusset.service import ServiceError
+    from tests.ui.test_incoming_ui import _call
+
+    w = open_window(qtbot, demo_project)
+    w.resize(1540, 980)
+    tasks = w.controller.tasks
+    tasks.start("Make room for a cable")
+    qtbot.waitUntil(lambda: w.controller.preview_id == "T-1", timeout=60000)
+    why = ("Give the cable gland room to pass through the bracket and clear the mounting hardware. "
+           "Use a shorter screw so the cable jacket cannot rub against its tip.")
+    server = w.controller.control
+    client = ControlClient(server.address, server.token)
+    try:
+        with pytest.raises(ControlError, match="reason"):
+            client.call("remove", name="screw_2", _agent="T-1")
+    finally:
+        client.close()
+    with pytest.raises(ServiceError, match="reason"):
+        _call(qtbot, w, "remove", name="screw_2", reason="   ")
+    assert not tasks.changed_files()
+    _call(qtbot, w, "edit_part", name="bracket", find="sm.hole(8.5,", replace="sm.hole(10.5,", reason=why)
+    _call(qtbot, w, "remove", name="screw_2", reason=why)
+    _call(qtbot, w, "place", component="shcs/M5-0.8", choices={"length": 10}, name="short_screw",
+          title="Socket screw", use="holds the bracket down", target="bracket/face/11", comes_from="above",
+          intent="Secure the bracket", reason=why)
+    _call(qtbot, w, "edit_joint", name="shaft_spin", offset=-3, comes_from="above",
+          intent="Seat the shaft", reason="Align the shaft with the bearing.")
+    w.show_scratchpad("T-1")
+    panel = w.diff_list
+    qtbot.waitUntil(lambda: w.diff is not None and panel.isVisible(), timeout=30000)
+    assert len(panel.items) == 2, [(it["reason"], it["text"]) for it in panel.items]
+    mixed = next(it for it in panel.items if it["reason"] == why)
+    assert {m["kind"] for m in mixed["children"]} == {"added", "removed", "changed"}
+    assert any("offset Z -2 → -3 mm" in m["text"] for it in panel.items for m in it["children"])
+    row = next(r for key, _, r in panel.rows if key == mixed["key"])
+    assert "Ø8.5 → Ø10.5 mm" in row.members[0].text.text()
+    pictures = [b for b in row.members if b.image_key]
+    assert len(pictures) == len(row.members) == 3
+    for name, length in (("screw_2", 12), ("short_screw", 10)):
+        label = next(b.text.text() for b in pictures if name in b.text.text())
+        assert "McMaster-Carr" in label and f"M5 × {length}" in label
+    qtbot.waitUntil(lambda: all(not b.picture.pixmap().isNull() for b in pictures), timeout=10000)
+    for width in (218, 300):
+        panel.setFixedWidth(width)
+        qtbot.wait(120)
+        panel.grab().save(str(evidence_dir / f"reasons-{width}.png"))
+        assert row.text.height() >= row.text.heightForWidth(row.text.width())
+    video = os.environ.get("GUSSET_GUIDE_VIDEO")
+    if video:
+        monkeypatch.setenv("GUSSET_REDUCED_MOTION", "0")
+        qtbot.wait(1000)
+    core = w.viewer.core
+    assert not core.diff_callouts.pins and "screw_2" not in core.diff_owner.values()
+    qtbot.mouseClick(row.text, Qt.MouseButton.LeftButton)
+    assert {"bracket", "short_screw"} <= set(core.diff_focus_about)
+    assert "screw_2" not in core.diff_focus_about and "screw_2" not in core.diff_owner.values()
+    qtbot.wait(1400 if video else 100)
+    labels = core.diff_callouts
+    assert {b.member for b in labels.balloons} == {"bracket", "short_screw"}
+    for name, point in (("bracket", (0, -16, 18)), ("short_screw", (0, 0, 0))):
+        pos = w.viewer.point_to_widget(name, point)
+        qtbot.mouseMove(w.viewer, pos)
+        qtbot.wait(80)
+        assert [b.member for b in labels.balloons if b.highlighted] == [name], (name, pos, labels.balloons)
+        if video:
+            qtbot.wait(1200)
+    w.viewer.hover_at(2, 2)
+    assert not any(b.highlighted for b in labels.balloons)
+    for name in ("bracket", "screw_2", "short_screw"):
+        child = next(m for m in mixed["children"] if m["subjects"] == [name])
+        button = next(b for b in row.members if b.key == child["key"])
+        qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+        assert not labels.pins
+        assert ("screw_2" in core.diff_owner.values()) == (name == "screw_2")
+        assert core.diff_focus_about == [name] and core.diff_focus_box is not None
+        if video:
+            qtbot.wait(2000)
+    w.close()
+
+
+@pytest.mark.pr_ui
+def test_hand_edit_and_earlier_review(qtbot, demo_project, fake_cli):
+    """The Dimension tool's direct path through the sandbox, with no agent or proposal note."""
+    from gusset.history import History
+    from gusset.taskdiff import change_items
+
+    w = open_window(qtbot, demo_project)
+    tasks = w.controller.tasks
+    tasks.start("Measure the mounting hole")
+    qtbot.waitUntil(lambda: w.controller.preview_id == "T-1", timeout=60000)
+    service = tasks.sandbox("T-1")
+    service.add_dimension("mounting_hole", "bracket/face/10", kind="diameter", direct=True)
+    reason = "Record the requested dimension mounting_hole."
+    assert History(service.root).reasons()["assembly:mounting_hole"] == reason
+    service.undo()
+    assert not service.history.reasons()
+    service.redo()
+    spec = tasks.scratch_spec("T-1")
+    row, = change_items(spec)
+    assert row["reason"] == reason
+    assert "5.5" in row["children"][0]["text"]
+    # A saved pin predating staging reasons still opens and uses its original note.
+    pin, = spec["pins"]
+    pin.pop("reason")
+    pin.pop("members")
+    pin["why"] = "Check the mounting clearance."
+    w.diff_list.set_items(change_items(spec))
+    assert w.diff_list.items[0]["reason"] == pin["why"]
+    w.close()

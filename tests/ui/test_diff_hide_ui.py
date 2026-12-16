@@ -61,8 +61,7 @@ def test_hide_isolate_and_unisolate_in_a_task_diff(qtbot, demo_project, fake_cli
     # the diff opens with every part shown: the model's hidden knob too
     assert "knob" in _shown(core) and w.tree.eyes["part:knob"] == "shown"
     assert not core.diff_spec.get("user_hidden")
-    bubbles = len(core.diff_callouts.pins)
-    assert bubbles == 2
+    assert len(core.diff_items) == 2 and not core.diff_callouts.pins
     capture_window(w, w.viewer, evidence_dir / "diff-hide-0-task-diff.png")
 
     # Hide a part around the changes: right-click → Hide bearing
@@ -74,13 +73,13 @@ def test_hide_isolate_and_unisolate_in_a_task_diff(qtbot, demo_project, fake_cli
     assert visibility.load(demo_project) == {"part:knob"}  # the diff's own: not saved
     capture_window(w, w.viewer, evidence_dir / "diff-hide-2-bearing-hidden.png")
 
-    # Isolate a changed part (the diff's build in its place): only the shaft, and only its change's bubble
+    # Isolate a changed part (the diff's build in its place): only the shaft, without a label over it
     texts = _pick(w, qtbot, "part:shaft", _on_part(w, "shaft"), "Isolate shaft",
                   evidence_dir / "diff-hide-3-right-click-shaft.png")
     assert texts == ["Hide shaft", "Isolate shaft", "", "Show all hidden (1)"]
     assert _shown(core) == {"shaft"}
     assert "base_plate" in core.diff_spec["user_hidden"] and "shaft" not in core.diff_spec["user_hidden"]
-    assert len(core.diff_callouts.pins) == 1  # the plate's bore change went with the plate
+    assert not core.diff_callouts.pins
     core.fit_diff(margin=0.2)
     capture_window(w, w.viewer, evidence_dir / "diff-hide-4-shaft-isolated.png")
 
@@ -89,7 +88,7 @@ def test_hide_isolate_and_unisolate_in_a_task_diff(qtbot, demo_project, fake_cli
                   evidence_dir / "diff-hide-5-right-click-unisolate.png")
     assert texts[:2] == ["Unisolate shaft", ""]
     assert "bearing" not in _shown(core) and {"shaft", "base_plate", "knob", "bracket"} <= _shown(core)
-    assert len(core.diff_callouts.pins) == bubbles
+    assert not core.diff_callouts.pins and len(core.diff_items) == 2
     assert w.isolated is None
     capture_window(w, w.viewer, evidence_dir / "diff-hide-6-unisolated.png")
 

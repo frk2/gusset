@@ -4,6 +4,8 @@ agent's own Show me's."""
 
 from __future__ import annotations
 
+import html
+import re
 from typing import Any
 
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
@@ -17,6 +19,8 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QPushButton,
+    QSizePolicy,
     QSlider,
     QToolButton,
     QVBoxLayout,
@@ -38,8 +42,10 @@ QListWidget#diffItems { background: $surface_alt; border: none; color: $text; fo
 QListWidget#diffItems::item { padding: 0; border-bottom: 1px solid $border_soft; }
 QListWidget#diffItems::item:hover { background: $surface; }
 QListWidget#diffItems::item:selected { background: $accent_soft; color: $text; }
-QFrame#diffList QLabel#diffSection { color: $mute; font-size: 10px; font-weight: 600; background: transparent; }
 QFrame#diffList QLabel#diffRowText { background: transparent; color: $text; font-size: 12px; }
+QPushButton#diffMember { border: none; background: transparent; border-radius: 4px; padding: 0; }
+QPushButton#diffMember:hover, QPushButton#diffMember:focus { background: $surface; }
+QPushButton#diffMember:checked { background: $accent_tint; }
 QWidget#diffBar QLabel#scratchTag { background: $show; color: $on_show; border-radius: ${radius_sm}px; padding: 1px 7px;
                                    font-weight: 600; }
 """
@@ -223,34 +229,98 @@ def show_icon(size: int = 20, ratio: float = 1.0) -> QIcon:
 ROW_MIN = 32  # a row: its bubble and its pill with their margins
 
 
+def _wrap(text: str) -> str:
+    # Give long, unbroken identifiers a line break opportunity on a narrow panel.
+    return html.escape(re.sub(r"(\S{16})(?=\S)", r"\1" + "\u200b", text))
+
+
+def _words() -> QLabel:
+    label = QLabel("", objectName="diffRowText")
+    label.setTextFormat(Qt.TextFormat.RichText)
+    label.setWordWrap(True)
+    label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
+    label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    return label
+
+
+class _Member(QPushButton):
+    """One part or assembly edit, with its own fly-in independent of the group."""
+
+    def __init__(self, child, thumbs, picked):
+        from . import look
+        from .incoming import details_of, made_by
+
+        super().__init__(objectName="diffMember")
+        self.key = child["key"]
+        self.setAccessibleName(child["text"])
+        self.setCheckable(True)
+        self.setEnabled(bool(child["targets"] or child["subjects"]))
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clicked.connect(lambda checked=False, key=self.key: picked(key))
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(6)
+        self.picture = QLabel()
+        self.picture.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.picture.setFixedSize(32, 32)
+        self.picture.setStyleSheet(f"background: {CURRENT.mute}; border-radius: 4px;")
+        self.picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.picture, 0, Qt.AlignmentFlag.AlignTop)
+        prov = child["provenance"]
+        self.image_key = None
+        if thumbs and child["brep"]:
+            self.image_key, img = thumbs.request(child["brep_hash"], child["brep"], look.finish(prov))
+            if img:
+                self.picture.setPixmap(QPixmap.fromImage(img))
+        if not self.image_key:
+            self.picture.setPixmap(crosshair_icon(15, self.devicePixelRatioF(), CURRENT.show).pixmap(15, 15))
+        self.text = _words()
+        color = srgb_hex(CURRENT.diff[child["kind"]])
+        words = f'<b style="color:{color}">{child["kind"].capitalize()}</b> {_wrap(child["text"])}'
+        size = details_of(prov)
+        if not size and child["box"]:
+            lo, hi = child["box"]
+            size = " × ".join(f"{b - a:.4g}" for a, b in zip(lo, hi, strict=True)) + " mm"
+        vendor = made_by(prov).removeprefix("Catalog part · from ")
+        info = " · ".join(x for x in (vendor, size) if x)
+        if info:
+            words += f'<br><span style="color:{CURRENT.mute}">{_wrap(info)}</span>'
+        self.text.setText(words)
+        layout.addWidget(self.text, 1)
+        self.setToolTip("Fly to " + child["text"])
+
+
 class _Row(QWidget):
-    """One row of the list: its bubble, its words and its Show me pill (hidden on the row that is showing)."""
+    """The group's purpose, its Show me pill and each of its changes."""
 
     def __init__(self, icon: QIcon, key: str, on_show, parent: QWidget | None = None):
         super().__init__(parent)
         self.key = key
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 5, 8, 5)
-        layout.setSpacing(7)
+        self.members = []
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 7, 8, 7)
+        layout.setSpacing(4)
+        head = QHBoxLayout()
+        head.setSpacing(7)
         self.icon = QLabel()
         self.icon.setPixmap(icon.pixmap(20, 20))
         self.icon.setFixedSize(20, 20)
-        layout.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignTop)
-        self.text = QLabel("", objectName="diffRowText")
-        self.text.setTextFormat(Qt.TextFormat.RichText)
-        self.text.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        layout.addWidget(self.text, 1)
+        head.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignTop)
+        self.text = _words()
+        head.addWidget(self.text, 1)
         self.pill = ShowMeButton("Show me")
         self.pill.clicked.connect(lambda: on_show(self.key))
-        layout.addWidget(self.pill, 0, Qt.AlignmentFlag.AlignTop)
+        head.addWidget(self.pill, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addLayout(head)
+        self.description = _words()
+        self.description.hide()
+        layout.addWidget(self.description)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
 
 
 class DiffList(QFrame):
-    """The changes beside the viewport: one row per note, numbered as the report and the viewport's bubbles number
-    them, then (in a scratchpad) the agent's Show me's. Each row has a Show me pill; a click on it or on the row shows
-    that change or view alone (``picked`` with its key: a change's, or ``view:<id>``); All changes, or Esc in the
-    viewport, goes back to every change (``picked`` with None). The opened row shows its whole note."""
+    """Numbered purposes and their individual parts, followed by independent Show me views.
+    A click sends a group, member or view key. All changes or Esc restores the overview."""
 
     picked = Signal(object)  # a change's key, "view:<id>", or None: every change
     hideRequested = Signal()  # its Hide ✕ (the main agent's Show me's, which have no diff bar above the viewport)
@@ -293,6 +363,8 @@ class DiffList(QFrame):
         self.hint.setContentsMargins(10, 5, 10, 6)
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
+        self.thumbs = None
+        self.parents = {}
         self.items: list[dict[str, Any]] = []  # the changes (taskdiff.change_items)
         self.views: list[dict[str, Any]] = []  # the agent's Show me's (a scratchpad's views)
         self.rows: list[tuple[str, QListWidgetItem, _Row]] = []  # every row that can be shown, in order
@@ -306,6 +378,16 @@ class DiffList(QFrame):
         self.title.setVisible(bool(title))
         self.hide_button.setVisible(hide)
 
+    def set_thumbnails(self, thumbs) -> None:
+        self.thumbs = thumbs
+        thumbs.ready.connect(self._thumbnail)
+
+    def _thumbnail(self, key, image):
+        for _, _, row in self.rows:
+            for button in row.members:
+                if button.image_key == key:
+                    button.picture.setPixmap(QPixmap.fromImage(image))
+
     def set_items(self, items: list[dict[str, Any]], views: list[dict[str, Any]] | None = None) -> None:
         self.items = items
         self.views = list(views or [])
@@ -314,27 +396,35 @@ class DiffList(QFrame):
         self.list.clear()
         self.rows = []
         ratio = self.devicePixelRatioF()
-        if self.views and items:
-            self._section("STAGED CHANGES")
+        self.parents = {}
+        remaining = list(self.views)
         for it in items:
             tip = f"{it['label']} · {it['text'] or KIND_WORD.get(it['kind'], '')} ({KIND_WORD[it['kind']]})"
             self._row(it["key"], bubble_icon(it["label"], it["kind"], 20, ratio), tip)
-        if self.views:
-            self._section("FROM THE AGENT")
-            for v in self.views:
-                self._row(f"view:{v['id']}", show_icon(20, ratio), v.get("text") or v["label"])
+            row = self.rows[-1][2]
+            for child in it.get("children", []):
+                button = _Member(child, self.thumbs, self._member)
+                self.parents[button.key] = it["key"]
+                row.members.append(button)
+                row.layout().addWidget(button)
+            for v in list(remaining):
+                if v["label"] in (it.get("intent"), it.get("reason")) or any(
+                        g["intent"] == it.get("intent") for g in v.get("join_groups", [])):
+                    if v.get("text") and v["text"] != it.get("reason"):
+                        row.description.setText(_wrap(v["text"]))
+                        row.description.show()
+                    self.parents["view:" + v["id"]] = it["key"]
+                    remaining.remove(v)
+                    break
+        for v in remaining:
+            self._row(f"view:{v['id']}", show_icon(20, ratio), v.get("text") or v["label"])
         self.list.setCurrentRow(-1)
         self._quiet = False
         self._texts()
 
-    def _section(self, title: str) -> None:
-        item = QListWidgetItem("")
-        item.setFlags(Qt.ItemFlag.NoItemFlags)
-        label = QLabel(title, objectName="diffSection")
-        label.setContentsMargins(10, 8, 10, 2)
-        item.setSizeHint(label.sizeHint())
-        self.list.addItem(item)
-        self.list.setItemWidget(item, label)
+    def _member(self, key):
+        self.set_focus(key)
+        self.picked.emit(key)
 
     def _row(self, key: str, icon: QIcon, tip: str) -> None:
         item = QListWidgetItem("")
@@ -348,7 +438,10 @@ class DiffList(QFrame):
     def _pill(self, key: str) -> None:
         item = next((i for k, i, _ in self.rows if k == key), None)
         if item is not None:
-            self.list.setCurrentItem(item)
+            if self.list.currentItem() is item and key != self.focus:
+                self._current(item)
+            else:
+                self.list.setCurrentItem(item)
 
     def keys(self) -> list[str]:
         return [k for k, _, _ in self.rows]
@@ -356,6 +449,7 @@ class DiffList(QFrame):
     def set_focus(self, key: str | None) -> None:
         """Mark the change or view shown alone (None: every change) without emitting ``picked``."""
         self.focus = key
+        key = self.parents.get(key, key)
         self._quiet = True
         item = next((i for k, i, _ in self.rows if k == key), None)
         if item is None:
@@ -373,7 +467,8 @@ class DiffList(QFrame):
         keys = self.keys()
         if not keys:
             return
-        at = keys.index(self.focus) if self.focus in keys else -1
+        focus = self.parents.get(self.focus, self.focus)
+        at = keys.index(focus) if focus in keys else -1
         at = (0 if by > 0 else len(keys) - 1) if at < 0 else max(0, min(len(keys) - 1, at + by))
         self._pill(keys[at])
 
@@ -392,15 +487,14 @@ class DiffList(QFrame):
             self._current(item)
 
     def _texts(self) -> None:
-        """One line per row, the opened one in full; the opened row's pill makes way."""
-        import html
-
+        """Fit the entire purpose and all member details, including with the scrollbar visible."""
         n = len(self.items)
         keys = self.keys()
-        at = keys.index(self.focus) if self.focus in keys else None
+        focus = self.parents.get(self.focus, self.focus)
+        at = keys.index(focus) if focus in keys else None
         what = "change" if not self.views or self.items else "Show me"
         total = len(keys) if not self.items else n
-        if at is not None and self.focus in {i["key"] for i in self.items}:
+        if at is not None and focus in {i["key"] for i in self.items}:
             self.count.setText(f"{at + 1} of {n}")  # the changes come first
         elif at is not None:
             self.count.setText("Show me")
@@ -410,34 +504,32 @@ class DiffList(QFrame):
         self.all.setVisible(at is not None)
         self.hint.setText("Esc: back · ↑ ↓ step" if at is not None else "Show me: glide there, the rest see-through"
                           " · ↑ ↓ step")
-        width = max(60, self.list.viewport().width() - 20 - 7 - 16 - 8 - 76)
-        metrics = self.list.fontMetrics()
         views = {f"view:{v['id']}": v for v in self.views}
         changes = {it["key"]: it for it in self.items}
-        for i, (key, item, row) in enumerate(self.rows):
-            opened = i == at
+        full = max(120, self.list.width() - self.list.verticalScrollBar().sizeHint().width())
+        for key, item, row in self.rows:
+            opened = key == self.focus
             if key in views:
                 v = views[key]
-                head = html.escape(v["label"])
-                body = v.get("text") or ""
-                if opened:
-                    extra = f'<br><span style="color:{CURRENT.mute}">{html.escape(body)}</span>' if body else ""
-                    text = f"<b>{head}</b>{extra}"
-                else:
-                    text = f"<b>{html.escape(metrics.elidedText(v['label'], Qt.TextElideMode.ElideRight, width))}</b>"
+                text = f"<b>{_wrap(v['label'])}</b>"
+                if opened and v.get("text"):
+                    text += f'<br><span style="color:{CURRENT.mute}">{_wrap(v["text"])}</span>'
             else:
                 it = changes[key]
-                words = it["text"] or KIND_WORD.get(it["kind"], "")
-                text = html.escape(words if opened else metrics.elidedText(words, Qt.TextElideMode.ElideRight,
-                                                                            width))
-            row.text.setWordWrap(opened)
+                text = _wrap(it.get("reason") or it["text"] or KIND_WORD.get(it["kind"], ""))
+                if row.members:
+                    text = f"<b>{text}</b>"
             row.text.setText(text)
+            row.pill.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly if full < 250 else
+                                        Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
             row.pill.setVisible(not opened)
-            full = max(120, self.list.viewport().width())
             row.setFixedWidth(full)
+            for button in row.members:
+                button.setChecked(button.key == self.focus)
+                button.setFixedHeight(max(40, button.text.heightForWidth(max(40, full - 62)) + 10))
             row.layout().activate()
-            tall = row.layout().heightForWidth(full) if row.layout().hasHeightForWidth() else -1
-            item.setSizeHint(QSize(full, max(tall, row.layout().minimumSize().height(), ROW_MIN) + 1))
+            tall = row.layout().heightForWidth(full)
+            item.setSizeHint(QSize(full, max(tall, row.layout().minimumSize().height(), ROW_MIN) + 2))
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)

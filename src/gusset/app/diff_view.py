@@ -42,7 +42,6 @@ QListWidget#diffItems { background: $surface_alt; border: none; color: $text; fo
 QListWidget#diffItems::item { padding: 0; border-bottom: 1px solid $border_soft; }
 QListWidget#diffItems::item:hover { background: $surface; }
 QListWidget#diffItems::item:selected { background: $accent_soft; color: $text; }
-QFrame#diffList QLabel#diffSection { color: $mute; font-size: 10px; font-weight: 600; background: transparent; }
 QFrame#diffList QLabel#diffRowText { background: transparent; color: $text; font-size: 12px; }
 QPushButton#diffMember { border: none; background: transparent; border-radius: 4px; padding: 0; }
 QPushButton#diffMember:hover, QPushButton#diffMember:focus { background: $surface; }
@@ -257,14 +256,14 @@ class _Member(QPushButton):
         self.setCheckable(True)
         self.setEnabled(bool(child["targets"] or child["subjects"]))
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.clicked.connect(lambda: picked(self.key))
+        self.clicked.connect(lambda checked=False, key=self.key: picked(key))
         layout = QHBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
         layout.setSpacing(6)
         self.picture = QLabel()
         self.picture.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.picture.setFixedSize(32, 32)
-        self.picture.setStyleSheet(f"background: {CURRENT.border}; border-radius: 4px;")
+        self.picture.setStyleSheet(f"background: {CURRENT.mute}; border-radius: 4px;")
         self.picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.picture, 0, Qt.AlignmentFlag.AlignTop)
         prov = child["provenance"]
@@ -282,7 +281,8 @@ class _Member(QPushButton):
         if not size and child["box"]:
             lo, hi = child["box"]
             size = " × ".join(f"{b - a:.4g}" for a, b in zip(lo, hi, strict=True)) + " mm"
-        info = " · ".join(x for x in (made_by(prov), size) if x)
+        vendor = made_by(prov).removeprefix("Catalog part · from ")
+        info = " · ".join(x for x in (vendor, size) if x)
         if info:
             words += f'<br><span style="color:{CURRENT.mute}">{_wrap(info)}</span>'
         self.text.setText(words)
@@ -319,10 +319,8 @@ class _Row(QWidget):
 
 
 class DiffList(QFrame):
-    """The changes beside the viewport: one row per note, numbered as the report and the viewport's bubbles number
-    them, then (in a scratchpad) the agent's Show me's. Each row has a Show me pill; a click on it or on the row shows
-    that change or view alone (``picked`` with its key: a change's, or ``view:<id>``); All changes, or Esc in the
-    viewport, goes back to every change (``picked`` with None). The opened row shows its whole note."""
+    """Numbered purposes and their individual parts, followed by independent Show me views.
+    A click sends a group, member or view key. All changes or Esc restores the overview."""
 
     picked = Signal(object)  # a change's key, "view:<id>", or None: every change
     hideRequested = Signal()  # its Hide ✕ (the main agent's Show me's, which have no diff bar above the viewport)

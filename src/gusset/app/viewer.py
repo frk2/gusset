@@ -1152,9 +1152,8 @@ class ViewerCore:
         reference tools pick it as in the model; the rest of the scene stays pickable too. What is not in the scene
         (a removed instance, a moved one's old place, the before build side by side) is drawn and not pickable.
 
-        ``bubbles`` (the app): the changes (``taskdiff.change_items``) are numbered bubbles instead of captions, and
-        ``focus`` (a change's key) shows that change alone: its material, its instances tinted by kind, no bubbles;
-        ``fit_diff`` then frames it (``diff_focus_box``), and its note is written on the model beside it."""
+        In the app a task's overview has no labels. A focused purpose labels its visible members.
+        An individual member has no label and can reveal a removed part. Report renders keep their pins."""
         self.clear_show_me(redraw=False)
         self.diff_callouts.clear()
         self.diff_owner = {}
@@ -1229,6 +1228,20 @@ class ViewerCore:
         items = change_items(spec) if bubbles else []
         choices = (target for it in items for target in (it, *it["children"]))
         focus = next((it for it in choices if it["key"] == spec.get("focus")), None)
+        # Omit whole removed parts until opened individually. A moved part's old pose
+        # and material cut from an existing part are still part of the comparison.
+        omitted = {i for i, b in enumerate(bodies) if task and bubbles and b.get("before") and not b.get("after")
+                   and not b.get("ghost")}
+        if focus and focus["key"].startswith("member:"):
+            omitted.difference_update(focus["bodies"])
+        elif focus and omitted:
+            removed = {bodies[i].get("instance") for i in omitted}
+            visible = [c for c in focus["children"] if not omitted.intersection(c["bodies"])]
+            focus = dict(focus, children=visible,
+                         subjects=[n for n in focus["subjects"] if n not in removed],
+                         instances=[n for n in focus["instances"] if n not in removed],
+                         bodies=[i for i in focus["bodies"] if i not in omitted],
+                         targets=[t for c in visible for t in c["targets"]])
         shown = [focus] if focus is not None else items
         material = {i for it in shown for i in it["bodies"]} if bubbles else None
         tints = {n: k for n, k in (self._diff_tints(shown, joined=focus is not None) if bubbles else {}).items()
@@ -1263,7 +1276,7 @@ class ViewerCore:
         captions = bool(spec.get("task") or spec.get("captions")) and not bubbles  # report thumbnails: numbers only
         self._diff_placed = []
         for i, (b, trsf, slot) in enumerate(placed):
-            if (b.get("instance") or slot) in off:
+            if i in omitted or (b.get("instance") or slot) in off:
                 self._diff_placed.append(trsf)  # hidden by the user: not drawn (its changes keep their index)
                 continue
             where = self._diff_body(b, trsf, mode, box, outline=task and not additions and not bubbles,
@@ -1275,8 +1288,9 @@ class ViewerCore:
             self._diff_placed.append(where)
         if task:
             self._diff_weld_placements(spec, mode)
-        if off:  # a hidden part's weld beads go with it, as in the model
-            self.diff_welds = [w for w in self.diff_welds if w[0].get("instance") not in off]
+        if off or omitted:  # a hidden part's weld beads go with it, as in the model
+            excluded = off | {bodies[i]["instance"] for i in omitted if bodies[i].get("instance")}
+            self.diff_welds = [w for w in self.diff_welds if w[0].get("instance") not in excluded]
         self._draw_diff_welds(box)
         for pin in spec.get("pins") or [] if task and not bubbles else []:
             self._pin(pin, gp_Trsf(), captions)
@@ -1290,22 +1304,20 @@ class ViewerCore:
                 about = set(it["instances"]) | {owners[i] for i in it["bodies"] if i < len(owners)}
                 return bool(off) and bool(about) and about <= off
 
-            if focus is None:
+            if focus is None and not task:
                 for it in items:
                     if gone(it):
                         continue
                     points = self._item_anchors(it)
                     if points:
                         self.diff_callouts.add(None, {"label": it["label"], "bubble": it["kind"]}, points)
-            else:
+            elif focus is not None:
                 self.diff_focus_box = self._item_box(focus)
                 # the instances it is about and the builds of its material: never in their own way
                 self.diff_focus_about = sorted(set(focus["subjects"]) | set(focus["instances"])
                                                | {owners[i] for i in focus["bodies"] if i < len(owners) and owners[i]})
-                points = self._item_anchors(focus, limit=2)
-                if points and focus.get("text"):  # Show me on a change: its note on the model, as the list words it
-                    self.diff_callouts.add(None, {"label": focus["label"] if focus["label"] != "?" else "",
-                                                  "text": focus["text"]}, points)
+                if focus.get("children"):
+                    self._label_members(focus["children"], owners, off)
         faded, self._diff_base = self.guide_faded, {}
         if focus is not None and faded and self._diff_way == focus["key"]:  # restyled (the slider): still in its way
             self.set_see_through(faded, redraw=False)
@@ -1314,6 +1326,29 @@ class ViewerCore:
         self.apply_filters()
         if redraw:
             self.redraw()
+
+    def _label_members(self, children, owners, off):
+        """One arrowless name per visible instance, anchored to the build shown in the diff."""
+        from OCP.gp import gp_Pnt
+
+        shown = set()
+        for child in children:
+            names = child["subjects"] or [owners[i] for i in child["bodies"] if owners[i]]
+            for name in names or self._small(child["instances"]):
+                if name in shown or name in off:
+                    continue
+                ais = self.ais.get(name)
+                if ais is not None and not self.context.IsDisplayed(ais):
+                    continue
+                box = self._world_box(name)
+                if box is not None:
+                    lo, hi = box.CornerMin(), box.CornerMax()
+                    points = [gp_Pnt((lo.X() + hi.X()) / 2, (lo.Y() + hi.Y()) / 2, (lo.Z() + hi.Z()) / 2)]
+                else:
+                    points = self._item_anchors(child, limit=1)
+                if points:
+                    self.diff_callouts.add(name, {"member": True, "label": name.replace("_", " ")}, points)
+                    shown.add(name)
 
     # what a change's colour is in the viewport
     KIND_COLOR = {"added": "added", "removed": "removed", "changed": "changed", "unexplained": "unlisted"}
@@ -2854,11 +2889,32 @@ class ViewerCore:
                 self.context.MoveTo(-10000, -10000, self.view, False)
                 self.redraw()
             return
-        if changed:
+        labels = self.diff_callouts
+        if labels.pins and labels.pins[0][1].get("member"):
+            self.context.MoveTo(x, y, self.view, False)
+            self.context.InitDetected()
+            hovered = None
+            while self.context.MoreDetected():  # look through the transparent assembly around this group
+                obj = self.context.DetectedCurrentObject()
+                name = self._name_of(obj) if obj is not None else None
+                if name and any(part == name for part, _, _ in labels.pins):
+                    hovered = name
+                    break
+                if obj is not None and not obj.Transparency():
+                    break
+                self.context.NextDetected()
+            if hovered and self.context.HasDetected() and self._name_of(self.context.DetectedInteractive()) != hovered:
+                self.context.ClearDetected(False)  # don't outline a transparent neighbor over the highlighted part
+            if labels.hovered != hovered:
+                labels.hovered = hovered
+                self.redraw()
+            else:
+                self.view.Redraw()
+        elif changed:
             self.context.MoveTo(x, y, self.view, False)
             self.redraw()
-            return
-        self.context.MoveTo(x, y, self.view, True)
+        else:
+            self.context.MoveTo(x, y, self.view, True)
 
     def set_hint(self, text: str | None) -> None:
         """A tool's hint, a line in the viewport's bottom-left corner (the Dimension tool's: what to pick, how to place

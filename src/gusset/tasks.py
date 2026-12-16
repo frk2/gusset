@@ -242,6 +242,27 @@ def what_changed(files: list[dict[str, str]]) -> dict[str, Any]:
     return {"parts": parts, "components": comps, "assembly": assembly, "other": other}
 
 
+def _part_reasons(entry: dict, reasons: dict[str, str], paths: list[str]) -> None:
+    """Prefer a matched proposal's purpose when it names a staged reason. For live round
+    features use the sizes in the edit, then fall back to the file's purpose."""
+    name = entry["name"]
+    entry["reason"] = next((reasons[p] for p in paths if p in reasons), "")
+    diff = entry.get("diff") or {}
+    notes = entry.get("changes") or []
+    matches = (diff.get("match") or {}).get("notes") or []
+    named = {gid: note["why"] for gid, note in zip(matches, notes, strict=False)
+             if gid and note.get("why") in reasons.values()}
+    for g in diff.get("groups", []):
+        if g["id"] in named:
+            g["reason"] = named[g["id"]]
+            continue
+        feature = g.get("feature") or {}
+        for value in (feature.get("to"), feature.get("from")):
+            if value is not None and (purpose := reasons.get(f"parts/{name}.py:{value:g}")):
+                g["reason"] = purpose
+                break
+
+
 def review_body(item: dict[str, Any]) -> dict[str, Any]:
     """The thumbnail and identifying details still needed after the source has been removed."""
     prov = item.get("provenance") or {}
@@ -370,8 +391,11 @@ def diff_view(task_dir: Path, entry: dict[str, Any], **extra: Any) -> dict[str, 
         pin = g.get("pin", "?")
         side = "removed" if g.get("kind") == "removed" else "added"
         measured = g.get("text", "")
-        if g.get("feature") and "mm" not in measured:
+        feature = g.get("feature") or {}
+        if feature and "mm" not in measured:
             measured += " mm"
+        for a, b in zip(feature.get("was", []), feature.get("at", []), strict=False):
+            measured += "".join(f" · {k} {x:g} → {y:g} mm" for k, x, y in zip("XYZ", a, b, strict=True) if x != y)
         look = {"reason": g.get("reason"), "detail": measured, "kind": group_kind(g), "boxes": group_boxes(g, regions)}
         matched = [(i, note) for i, note in enumerate(notes)
                    if note.get("group") == g["id"] or (pin != "?" and note.get("n") == pin)]
@@ -945,18 +969,12 @@ class TaskManager:
                                      for c in mine]}
                 paths = [f["path"] for f in files if f["path"].startswith(f"components/{name}/")
                          or Path(f["path"]).parent == Path("parts") and Path(f["path"]).stem == name]
-                entry["reason"] = next((reasons[p] for p in paths if p in reasons), "")
                 # Keep a new part's build too, even though there is no prior geometry to compare.
                 entry["diff"] = self._diff_part(task["id"], rev, name,
                                                 main.results.get(name) if status != "added" else None,
                                                 built.get(name) if status != "deleted" else None, mine,
                                                 addition=status == "added")
-                for g in (entry["diff"] or {}).get("groups", []):
-                    feature = g.get("feature") or {}
-                    for value in (feature.get("to"), feature.get("from")):
-                        if value is not None and (purpose := reasons.get(f"parts/{name}.py:{value:g}")):
-                            g["reason"] = purpose
-                            break
+                _part_reasons(entry, reasons, paths)
                 entries.append(entry)
         unexplained, no_change = self._number(entries, notes)
         names_known = {e["name"] for e in entries}
@@ -1226,6 +1244,11 @@ class TaskManager:
         entry = {"name": part, **self._staged(part, tid)}
         d = self.task_dir(tid)
         sb = self.sandbox(tid)
+        reasons = sb.history.reasons()
+        paths = [f"parts/{part}.py", *(p for p in reasons if p.startswith(f"components/{part}/"))]
+        _part_reasons(entry, reasons, paths)
+        if entry.get("reason"):
+            entry["status"] = "added" if not entry["before"] else "deleted" if not entry["after"] else "modified"
         welds = {"before": capture_welds(self.service.assembly, d, part),
                  "after": capture_welds(sb.assembly, d, part)}
         return diff_view(d, entry, welds=weld_paths(d, welds, part=part))

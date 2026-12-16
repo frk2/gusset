@@ -2385,14 +2385,14 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   fly-ins, including the saved before geometry of a removal. Report notes keep their own numbering.
 - **The change list** (`taskdiff.change_items`, `app/diff_view.py` `DiffList`, 2026-12-06). In the app a diff
   (a task's, one part's of a task, or ⇄ Versions) does not write its notes on the model: a light list beside the
-  viewport has one row per report note, numbered as the report numbers it (one `?` row per change no note
-  explains), each with a bubble in its kind's colour: green added, red removed, amber changed or moved (a resized
+  viewport numbers groups by purpose. Older diffs fall back to assembly groups and report notes
+  (one `?` row per unexplained change). Each has a bubble in its kind's colour: green added, red removed, amber changed or moved (a resized
   or moved feature, a moved instance, a change of both kinds; apart from the orange accent), grey unexplained. A
-  new joint, constraint or dimension is an addition. The viewport first shows every change, each as a small
-  numbered bubble just off its point with a short leader, and every change's colour. Clicking a row or its Show me
-  pill (↑ ↓ step) shows that change alone, as a Show me (see "Show me"): the camera glides to frame it (its points and changed regions, the instances it
-  added, removed or moved, or a margin the size of the smaller instance a joint, constraint or dimension
-  involves), the bubbles go, and only that change is coloured: its added and removed material, the instances it
+  new joint, constraint or dimension is an addition. The task overview leaves the viewport clear of labels.
+  Clicking a purpose or its Show me pill (↑ ↓ step) frames the group and places an arrowless name
+  beside each visible part. Hovering the part highlights its name, even through a transparent neighbor.
+  Clicking an individual part frames it without a label. A removed part appears only when its own
+  row is opened. Material cut from a part still appears in Overlay. Only the focused change is coloured: its added and removed material, the instances it
   is about tinted by its kind (a joint's, constraint's or dimension's smaller instances, never the frame it is set
   in), the rest in its own finish and the assembly dimmed by the slider. The camera flies in as every fly-in does
   (see "Fly-in", 2026-12-10): as close as a joining part's, iso to the face of what it is about, and the parts in

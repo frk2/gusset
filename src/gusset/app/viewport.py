@@ -747,6 +747,12 @@ class OCCViewerWidget(QWidget):
                 and not core.reftool.kind):
             self._part = core.component_at(*self._px(self._press))
 
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        if self.core is not None and not self.core.closed and self.core.diff_callouts.hovered:
+            self.core.diff_callouts.hovered = None
+            self.core.redraw()
+        super().leaveEvent(event)
+
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if self.core is None:
             return

@@ -209,9 +209,14 @@ class History:
                    "dimension": f"Record the requested dimension {target}.",
                    "constraint": f"Hold the requested relation {target}.",
                    "place": f"Include {target} in the assembly.",
+                   "import": f"Use the imported model in the assembly · {target}",
+                   "move": f"Make {target} easier to read.",
                    "rename": f"Use the new name for {target}.",
                    "remove": f"Drop {target} from the design."}
-        manual = purpose.get(verb, f"Apply your edit · {title}")
+        if verb in ("point", "line", "plane", "axis") or verb.isdigit():
+            manual = f"Use {title} as a reference for the assembly."
+        else:
+            manual = purpose.get(verb, f"Apply your edit · {title}")
         reason = stage_reason.get() or (manual if action == "edit" else f"{action.title()} {title}")
         keys = {f["path"] for f in step["files"]}
         for f in step["files"]:

@@ -122,8 +122,7 @@ def _joint_text(change: str, j: dict[str, Any], old: dict[str, Any] | None = Non
     depths = [(x.get("fasten") or {}).get("depth") for x in (old, j)]
     if depths[0] != depths[1]:
         bits.append(_delta("depth", *depths, " mm"))
-    else:
-        bits += _axes("offset", was["offset"], now["offset"], " mm")
+    bits += _axes("offset", was["offset"], now["offset"], " mm")
     bits += _axes("offset turn", was["offset_rotate"], now["offset_rotate"], "°")
     for key, suffix in (("values", ""), ("limits", " limits")):
         left, right = old.get(key) or {}, j.get(key) or {}
@@ -168,13 +167,29 @@ def _annotation_text(kind: str, change: str, d: dict[str, Any], old: dict[str, A
         unit = "°" if d.get("unit") == "deg" or d.get("kind") == "angle" else " mm"
         fields = (("near", "position"), ("offset", "offset")) if kind == "reference" else (
             ("target", "target"), ("tol", "tolerance"))
-        bits = [_delta(label, old.get(k), d.get(k), unit) for k, label in fields if old.get(k) != d.get(k)]
+        bits = []
+        for key, label in fields:
+            a, b = old.get(key), d.get(key)
+            if a == b:
+                continue
+            if key == "tol" and isinstance(a, dict) and isinstance(b, dict):
+                bits.extend(_delta(label, a.get(k), b.get(k), suffix) for k, suffix in (("mm", " mm"), ("deg", "°"))
+                            if a.get(k) != b.get(k))
+            else:
+                bits.append(_delta(label, a, b, unit))
         bits += [_delta(k, old.get(k), d.get(k)) for k in ("kind", "refs", "on", "along", "about")
                  if old.get(k) != d.get(k)]
         if bits:
             return f"{kind} {d['name']} · " + ", ".join(bits)
     if kind == "reference":
-        return f"{sign}reference {d.get('kind')} {d['name']} on the {d.get('on')} plane"
+        text = f"{sign}reference {d.get('kind')} {d['name']}"
+        if d.get("on"):
+            text += f" on the {d['on']} plane"
+        if d.get("near") is not None:
+            text += f" at {d['near']} mm"
+        if d.get("offset"):
+            text += f", offset {_fmt(d['offset'])} mm"
+        return text
     if kind == "constraint":
         text = f"{sign}{d.get('kind')} {d['name']}: " + " ↔ ".join(d.get("refs") or [])
     else:
@@ -320,18 +335,22 @@ def assembly_changes(before: dict[str, Any] | None, after: dict[str, Any] | None
         bodies = []
         if not touched.get(e.get("source") or ""):  # a changed part's own entry draws it, before and after
             bodies.append(body("moved", e, before_placement=bi[name].get("placement"), far=far))
+        from .assembly.pose import describe, from_list
+
+        was, now = (describe(from_list(i["placement"])) for i in (bi[name], e))
+        deltas = _axes("position", was["position"], now["position"], " mm")
+        deltas += _axes("rotation", was["rotation"], now["rotation"], "°")
+        detail = name + " · " + ", ".join(deltas)
         owner = cause(name)
         if owner is not None:
             owner.setdefault("moves", []).append(name)
+            owner.setdefault("placements", {})[name] = detail
             owner["bodies"] += bodies
             if name not in owner["instances"]:
                 owner["instances"].append(name)
             continue
-        from .assembly.pose import describe, from_list
-        was, now = (describe(from_list(i["placement"])) for i in (bi[name], e))
-        deltas = _axes("position", was["position"], now["position"], " mm")
-        deltas += _axes("rotation", was["rotation"], now["rotation"], "°")
-        changes.append({"detail": name + " · " + ", ".join(deltas), "kind": "moved", "change": "moved", "name": name, "text": _move_text(name, dist, angle),
+        changes.append({"detail": detail, "kind": "moved", "change": "moved", "name": name,
+                        "text": _move_text(name, dist, angle),
                         "point": center(e), "instances": [name], "bodies": bodies, **_subject(name, ai, bi)})
     changes += _annotation_changes(before.get("annotations") or {}, after.get("annotations") or {}, ai, bi)
     for i, c in enumerate(changes, 1):
@@ -460,6 +479,9 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
             hide_sources.add(e["name"])
         was = scene.get("before") or {}
         for k, n in enumerate(insts):
+            # Several placements can share one newly purchased source but serve different purposes.
+            if e["status"] in ("added", "deleted"):
+                base["reason"] = reasons.get("assembly:" + n) or view.get("reason")
             bodies.append(dict(base, instance=n, placement=side[n].get("placement"),
                                before_placement=(was.get(n) or {}).get("placement"),
                                label=label if k == 0 else None))
@@ -520,7 +542,7 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
                               joined[n]["mates"].get(n) in c["instances"]), None)
             group = joined.get(mover) if side == "after" else None
             key = "join:" + group["parts"][0] if group else c["id"] if pin == "?" else pin
-            if not group and c.get("reason"):
+            if c.get("reason"):
                 key = (key, c["reason"])
             targets.setdefault(key, set()).add(source)
             p = assembly_pins.setdefault(key, {"label": str(pin), "point": point, "points": [],
@@ -553,7 +575,7 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
         new = [n for n in named if n not in (scene.get("before") or {})]
         gone = [n for n in named if n not in (scene.get("after") or {})]
         kind = "added" if new and not gone else "removed" if gone and not new else "changed"
-        loose.append({"label": str(note["n"]), "text": note["what"], "kind": kind, "subjects": new + gone,
+        loose.append({"label": str(note["n"]), "text": note["what"], "reason": note.get("why"), "kind": kind, "subjects": new + gone,
                       "instances": named})
     for f in r.get("files", []):
         path = f["path"]
@@ -608,8 +630,8 @@ def _label_key(label: str) -> tuple[int, float]:
 
 
 def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
-    """The diff's changes as the viewer lists them, one per note number (each change no note explains is its own
-    ``?``), in order: ``key`` (the label, or ``?<n>``), ``label``, ``text`` (the note), ``kind`` (added, removed,
+    """One row per purpose with independently focusable children. Older diffs fall back to join
+    groups and note numbers. Each row has ``key`` (the label, or ``?<n>``), ``label``, ``text`` (the note), ``kind`` (added, removed,
     changed, or unexplained), ``targets`` [{``body``: index into the spec's bodies, or None for world points;
     ``points``; ``boxes`` [[lo, hi]] in the body's own coordinates}], ``subjects`` (the instances it added, removed
     or moved: the viewer tints them) and ``instances`` (every instance it involves: the viewer frames the small
@@ -630,7 +652,7 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
         if group:
             key = "join:" + group["parts"][0]
         if reason:
-            if key in items and items[key].get("reason") != reason and not group:
+            if key in items and items[key].get("reason") != reason:
                 key = f"{key}:{len(items)}"
             key = purposes.setdefault(reason, key)
         it = items.setdefault(key, {"key": key, "label": label, "text": "", "kinds": [], "targets": [],
@@ -698,18 +720,24 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
                   pin.get("reason") or pin.get("why"))
         for c in pin.get("members", []):
             name = c.get("screw") or c.get("subject") or c.get("placed")
-            indices = [i for i, b in enumerate(bodies) if name and b.get("instance") == name
-                       and not b.get("ghost") and (b.get("after") or c["change"] == "removed")]
-            target = {"body": None, "points": [c.get("point")], "boxes": []}
             text = (c.get("detail") or c["text"]).removeprefix("+ ").removeprefix("− ")
             if c["kind"] == "joint" and c["change"] == "changed":
                 text = text.replace(" changed: ", " · ", 1)
             if name and name not in text:
                 text = f"{name} · {text}"
-            if indices and bodies[indices[0]].get("box"):
-                target = {"body": indices[0], "points": [], "boxes": [bodies[indices[0]]["box"]]}
-            member(it, change_kind(c["change"]), text, indices=indices, targets=[target],
-                   subjects=[name] if name else [], instances=[] if name else c["instances"])
+            if c.get("moves"):
+                text = text.partition(" (moves ")[0]
+            for part in [name, *(n for n in c.get("moves", []) if n != name)]:
+                primary = part == name
+                kind = change_kind(c["change"]) if primary else "changed"
+                indices = [i for i, b in enumerate(bodies) if part and b.get("instance") == part
+                           and not b.get("ghost") and b.get("before" if kind == "removed" else "after")]
+                target = {"body": None, "points": [c.get("point")], "boxes": []}
+                if indices and bodies[indices[0]].get("box"):
+                    target = {"body": indices[0], "points": [], "boxes": [bodies[indices[0]]["box"]]}
+                detail = text if primary else c.get("placements", {}).get(part, part)
+                member(it, kind, detail, indices=indices, targets=[target],
+                       subjects=[part] if part else [], instances=[] if part else c["instances"])
         it["kinds"] += pin.get("kinds") or [change_kind(pin.get("side"))]
         it["targets"].append({"body": None, "points": pin.get("points") or [pin["point"]], "boxes": []})
         if not pin.get("join_group"):
@@ -717,7 +745,7 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
                 it[key] += [n for n in pin.get(key) or [] if n not in it[key]]
     for note in spec.get("notes") or []:
         group = next((joined[n] for n in note.get("subjects", []) if n in joined), None)
-        it = item(str(note["label"]), note.get("text", ""), group)
+        it = item(str(note["label"]), note.get("text", ""), group, note.get("reason"))
         it["kinds"].append(note.get("kind", "changed"))
         if not group:
             for key in ("subjects", "instances"):

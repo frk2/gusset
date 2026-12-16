@@ -346,7 +346,7 @@ def test_import_made_step_routes_into_review(qtbot, plate_project, my_library, s
     core = w.viewer.core
     assert len(core.diff_bodies) == 2 and not core.diff_ais  # the new parts' builds in their places: no box or label
     assert [(it["label"], it["kind"]) for it in w.diff_list.items] == [("1", "added"), ("2", "added")]
-    assert sorted((b.label, b.kind) for b in core.diff_callouts.bubbles) == [("1", "added"), ("2", "added")]
+    assert not core.diff_callouts.pins  # the overview leaves both imported shapes unobstructed
     assert not core.diff_callouts.balloons
     capture_window(w, w.viewer, evidence_dir / "ui-step-import-additions.png")
     w.show_part_diff("cut_plate", task["id"])

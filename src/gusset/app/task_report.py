@@ -348,10 +348,8 @@ def _joins_html(rev: dict[str, Any]) -> str:
 def _why(e: dict[str, Any], by_number: dict[int, dict[str, Any]]) -> str:
     """The one-line reason a part is in the task: its first note's why (or what), or the note that names it."""
     notes = e.get("changes") or [by_number[n] for n in e.get("explained_by") or [] if n in by_number]
-    if not notes:
-        return ""
-    c = notes[0]
-    text = c.get("why") or c.get("what") or ""
+    c = notes[0] if notes else {}
+    text = c.get("why") or e.get("reason") or c.get("what") or ""
     return text if len(text) <= 120 else text[:117] + "…"
 
 

@@ -140,7 +140,7 @@ class AppController(QObject):
         self.closed = False  # shut down: late background jobs stop reporting (the window may be gone)
         self._invoker = _MainThreadInvoker()
         self._main_thread = threading.current_thread()
-        self.control = ControlServer(self.call_tool).start()
+        self.control = ControlServer(self._agent_call).start()
         self.jobDone.connect(lambda fn, result: fn(result))
         # what the app is busy with, for the Status tab's top line (any thread: the log takes a lock, nothing else)
         self.busyChanged.connect(lambda busy, what: LOG.set_now("app", what.rstrip("…") if busy else None))
@@ -533,6 +533,12 @@ class AppController(QObject):
         self._invoker.call.emit((fn, future))
         return future.result(timeout=timeout)
 
+    def _agent_call(self, tool: str, args: dict[str, Any]) -> Any:
+        """Reject older clients before opening or changing a task, even if they bypass the MCP schema."""
+        if is_mutating(tool, args) and not args.get("reason"):
+            raise ServiceError(f"{tool} needs a reason. Explain why the change is needed.")
+        return self.call_tool(tool, args)
+
     def call_tool(self, tool: str, args: dict[str, Any]) -> Any:
         """Entry point for the MCP server's calls (runs on the control server's thread). ``args["_agent"]`` names
         the caller: the dispatcher, or a task agent by its task's id (none: the newest open task, as before
@@ -547,14 +553,13 @@ class AppController(QObject):
         t0 = time.perf_counter()
         args = dict(args)
         reason = args.pop("reason", None)
+        if reason is None:  # internal guided-assembly calls already name their purpose
+            reason = args.get("intent")
         token = stage_reason.set(" ".join(reason.split()) if isinstance(reason, str) else "")
         try:
             if reason is not None and not stage_reason.get() and is_mutating(tool, args):
                 raise ServiceError(f"{tool} needs a reason. Explain why the change is needed.")
             out = self._call_tool(tool, args)
-            if tool in ("skill_save", "skill_remove", "add_maker") and self.tasks:
-                target_key = ("maker:" + out["maker"]["id"] if tool == "add_maker" else "skill:" + args["name"])
-                self.tasks.note_reason(agent or self.tasks.open_id, target_key, stage_reason.get() or change_words(tool, args))
         except (ServiceError, TaskError, ScratchpadError) as exc:  # the agent's request refused: it is told why
             LOG.warn("agent", f"{what} refused: {exc}")
             raise
@@ -655,6 +660,9 @@ class AppController(QObject):
                 try:
                     with self._defer_results(last_only=bool(together)) if way or group or title else nullcontext():
                         out = self._call_service(tool, args, service, agent=mine)
+                        if tid and tool in ("skill_save", "skill_remove", "add_maker"):
+                            key = "maker:" + out["maker"]["id"] if tool == "add_maker" else "skill:" + args["name"]
+                            tasks.note_reason(tid, key, stage_reason.get() or change_words(tool, args, out))
                         if tid and ways:
                             for n, direction in ways.items():
                                 tasks.note_way(tid, [out["placed_by"].get(n, n)], direction)

@@ -82,6 +82,34 @@ def prepare_qt_platform() -> None:
         QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
 
 
+def display_error() -> str | None:
+    """Check the desktop before QApplication, which aborts if xcb cannot connect."""
+    if not sys.platform.startswith("linux"):
+        return None
+    platforms = os.environ["QT_QPA_PLATFORM"].split(";")
+    if any(p.partition(":")[0].lower() != "xcb" for p in platforms):
+        return None  # keep explicit alternatives such as offscreen
+    display = os.environ.get("DISPLAY")
+    if not display:
+        return "DISPLAY is unset. Start Gusset from a desktop session with X11 or XWayland."
+
+    # Ask Xlib so forwarded displays, abstract sockets and X authority work as usual.
+    import ctypes
+
+    try:
+        x11 = ctypes.CDLL("libX11.so.6")
+    except OSError:
+        return "Cannot load libX11.so.6. Install the X11 client libraries and try again."
+    x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    connection = x11.XOpenDisplay(None)
+    if not connection:
+        return f"Cannot connect to X display {display!r}. Check DISPLAY and that X11 or XWayland is running."
+    x11.XCloseDisplay(connection)
+    return None
+
+
 def xwayland_screen_scales() -> str:
     """On Hyprland with unscaled XWayland, xcb sees physical pixels at 96 dpi.
     Let Qt scale each output by name. Else leave the desktop and Qt in charge.

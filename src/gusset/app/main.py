@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-from ..qtenv import prepare_qt_platform, set_app_identity, xwayland_screen_scales
+from ..qtenv import display_error, prepare_qt_platform, set_app_identity, xwayland_screen_scales
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -18,6 +18,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=f"Gusset {__version__}")
     args = parser.parse_args(argv)
     prepare_qt_platform()
+    if error := display_error():
+        print(f"gusset: {error}", file=sys.stderr)
+        return 1
     if sys.platform == "win32":  # group the taskbar button under Gusset's Start menu shortcut
         try:
             import ctypes

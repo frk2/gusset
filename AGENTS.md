@@ -20,7 +20,7 @@ Gusset is in development mode: pull requests should be fast. Per PR:
   in their area and a probe cannot show it, or when asked.
 - Only local Linux checks: no GitHub CI. The CI workflow runs only when started by hand and the Release workflow
   only on a `v*` tag or by hand, so nothing runs on a pull request or a push to `main`. Don't start a workflow
-  (`gh workflow run`) or wait for `gh pr checks`; keep `[skip ci]` in the PR title and every commit.
+  (`gh workflow run`) or wait for `gh pr checks`. Don't put `[skip ci]` in PR titles or commits.
 - No Windows or macOS builds, runs or tests of any kind: no `toastty-win-run`, no Tiger VM, no toastty-mini,
   no installers.
 - Every PR adds its own file to the platform test backlog, `docs/platform-test-backlog/<PR number>.md`: first

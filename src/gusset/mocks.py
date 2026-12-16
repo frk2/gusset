@@ -135,7 +135,8 @@ class MockToolsMixin:
                 continue
             out.append({"part": p.name, **self._mock_report(p.name, None)})
         return {"mocks": out, "count": len(out),
-                "note": "a mock has no maker, DFM rules or quote; lock it down with lock_mock (bought) or by "
+                "note": "a mock has no maker, DFM rules or quote; use collect_group then place_group for a set of bought "
+                        "replacements in a task, lock_mock for one bought instance, or make it by "
                         "rewriting it as made(by=..., process=...) (made)"}
 
     def _mock_report(self, part: str, instance: str | None) -> dict[str, Any]:
@@ -168,7 +169,7 @@ class MockToolsMixin:
         return out
 
     # -------------------------------------------------------------- lock down
-    def replacement_plan(self, parts: list[str]) -> dict[str, dict]:
+    def replacement_plan(self, parts: list[str], extras: list[str]) -> dict[str, dict]:
         """Expand mock sources to the actual moving instances and their existing seats."""
         asm = self._solved()
         joints = {j["name"]: j for j in asm["joints"]}
@@ -189,9 +190,20 @@ class MockToolsMixin:
                 seats[n] = {"part": part, "host": host["instance"], "joint": j["name"], "type": j["type"],
                             "pose": i["pose"], "world": j.get("world"), "offset": j.get("offset"),
                             "join": j.get("join")}
+        taken = self._names() | set(seats)
+        for n in extras:
+            try:
+                check_name(n)
+            except ProjectError as exc:
+                raise self._error(str(exc)) from exc
+            joint = f"{n}_seat"
+            if {n, joint} & taken:
+                raise self._error(f"Use a new name for {n} and its joint {joint}")
+            taken.update((n, joint))
+            seats[n] = {"joint": joint, "type": "rigid", "new": True}
         return seats
 
-    def collect_replacement(self, part: str, vendor: str, member: dict) -> dict:
+    def collect_replacement(self, part: str | None, vendor: str, member: dict) -> dict:
         """Reuse this project's STEP or import it through the vendor's normal policy and history path."""
         comp = member.get("component")
         if not comp:
@@ -205,19 +217,20 @@ class MockToolsMixin:
         geometry = self.joint_frames(comp)
         faces = sorted(geometry["faces"], key=lambda f: -f.get("area", 0))
         return {"component": comp, "source": info["provenance"], "spec": info["spec"],
-                "frames": info["all_frames"], "mock_frames": self.results[part]["frames"],
+                "frames": info["all_frames"], "mock_frames": self.results[part]["frames"] if part else {},
                 "bbox": self.results[comp]["metrics"]["bbox"],
                 "seats": [f for f in faces if f["type"] == "plane"][:8],
                 "cylinders": [f for f in faces if f["type"] == "cylinder"][:8]}
 
     def place_replacements(self, replacements: dict[str, str], frames: dict, frame_map: dict,
-                           joints: dict) -> dict:
+                           joints: dict, extras: dict) -> dict:
         """Fit the collected group with a single solve. Keep the collected components on a failed fit."""
         with self._lock:
-            seats = self.replacement_plan(list(replacements))
-            if (set(frames) | set(frame_map)) - replacements.keys():
-                raise self._error("Key frames and frame_map by mock part")
-            by_joint = {s["joint"]: n for n, s in seats.items()}
+            mocks = replacements.keys() - extras.keys()
+            seats = self.replacement_plan(list(mocks), list(extras))
+            if set(frames) - replacements.keys() or set(frame_map) - mocks:
+                raise self._error("Key frames by member or extra and frame_map by mock part")
+            by_joint = {s["joint"]: n for n, s in seats.items() if n not in extras}
             if set(joints) - by_joint.keys():
                 raise self._error(f"Edit only the group's placing joints: {', '.join(by_joint)}")
             text = self._source_text()
@@ -243,11 +256,15 @@ class MockToolsMixin:
                         if frames.get(part):
                             self.component_frames(comp, frames=frames[part], _tx=tx)
                             available.update(frames[part])
+                        if part in extras:
+                            continue
                         text, _, _ = self._relink(text, part, comp, frame_map.get(part, {}),
                                                   list(self.results[part]["frames"]), sorted(available))
                         tx.delete(f"parts/{part}.py")
+                    for n, spec in extras.items():
+                        text, seats[n]["host"] = self._extra_seat(text, n, replacements[n], seats[n]["joint"], spec)
                     tx.write(ASSEMBLY_FILE, text)
-                    result = self.regen([], components=list({replacements[p] for p in frames}))
+                    result = self.regen([], components=sorted({replacements[p] for p in frames}))
                     asm = self._solved()
                     placed = {i["name"]: i.get("placed_by") for i in asm["instances"] if i.get("placement")}
                     if any(placed.get(n) != s["joint"] for n, s in seats.items()):
@@ -257,9 +274,26 @@ class MockToolsMixin:
                     self._rebuild_paths(list(tx.before))
                 raise
             return {"placed_by": {n: placed[n] for n in seats}, "assembly": result["assembly"],
+                    "mates": {n: s["host"] for n, s in seats.items()},
+                    "poses": {i["name"]: i["pose"] for i in asm["instances"] if i["name"] in seats},
                     "checks": [{k: f[k] for k in ("rule", "message", "components", "joint", "severity") if k in f}
                                for f in asm["findings"] if f["severity"] != "info"
                                and set(f.get("components") or []) & seats.keys()]}
+
+    def _extra_seat(self, text: str, name: str, component: str, joint: str, spec: dict) -> tuple[str, str]:
+        """An additional stock item such as a shim, fitted to an existing seat in the same solve."""
+        options = {"offset", "offset_rotate", "flip"}
+        if (not spec.get("target") or not spec.get("frame") or not spec.get("join")
+                or set(spec) - options - {"target", "frame", "join"}):
+            raise self._error(f"{name} needs target, frame and join, optionally offset, offset_rotate and flip")
+        a = self._ref(spec["target"])
+        b = {"kind": "frame", "instance": name, "name": spec["frame"]}
+        join = self._join(spec["join"], a, b, required=True)
+        line = src.joint_code("rigid", joint, a, b, join=join, **{k: spec[k] for k in options & spec.keys()})
+        text = src.insert(text, src.add_code(name, component), "add")
+        text = src.insert(text, line, "joint")
+        self._refuse_position_joint(text, joint)
+        return text, a["instance"]
 
     def lock_mock(self, part: str, component: str, frame_map: dict[str, str] | None = None,
                   size: str | None = None, choices: dict[str, Any] | None = None) -> dict[str, Any]:

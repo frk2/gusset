@@ -106,14 +106,18 @@ def thinnest(box: Box) -> tuple[float, float, float]:
     return tuple(1.0 if k == i else 0.0 for k in range(3))  # type: ignore[return-value]
 
 
+def approach_distance(final: Box) -> float:
+    return max(1.2 * size_of(final), 2 * GAP)
+
+
 def approach(final: Box, axis: Iterable[float] | None, rest: Box | None,
-             toward: Iterable[float] | None = None) -> tuple[float, float, float]:
+             toward: Iterable[float] | None = None, *, distance: float | None = None) -> tuple[float, float, float]:
     """Where a part hovers just before it joins: off its place toward ``toward`` when the way in is known (the
     agent's ``comes_from``, or where a re-arranged part was); else along the joint's axis (a
     face's normal, a shaft's axis), on the side away from the rest of the assembly; without an axis, straight out from
     the assembly. Returns the move from its place (its direction: the side the joint's face is seen from)."""
     fc = centre(final)
-    d = max(1.2 * size_of(final), 2 * GAP)
+    d = approach_distance(final) if distance is None else distance
     known = _unit(toward) if toward is not None else None
     if known is not None:
         return tuple(x * d for x in known)  # type: ignore[return-value]

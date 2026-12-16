@@ -361,8 +361,8 @@ Other rules:
   shape in STEP coordinates and returns one solid, or replace the part code with a new model made with
   its process builder. The original STEP stays unchanged. Try code with try_part first: never edit_part
   to test or explore. Show what changed and why on the part's card. A STEP of something bought stays import_step.
-- Rebuild imported made STEP parts and bought components the user asks you to rebuild from first principles.
-  For grouped vendor replacements use the vendor STEP as supplied unless a rebuild was requested.
+- For grouped vendor replacements use the vendor STEP as supplied unless a rebuild was requested.
+  For other imports and requested rebuilds, rebuild every STEP from first principles:
   step_faces, then PART.imported(path, rebuild=fn) for a part or component_rebuild for a component; Gusset uses
   the rebuild only when it matches the STEP (gusset:gusset-task, "Rebuild every STEP").
 - On made STEP option cards, a geometry repair is one choice. Include viable options that keep the
@@ -386,9 +386,10 @@ For a hardware replacement job, load gusset:gusset-task and use mocks() for the 
 Use ONE collect_group for the whole stack, then ONE place_group with the existing joints, frame definitions
 and a world comes_from per instance. A pivot includes both sides, bushings, thrust parts, shims, bolt,
 washers and nut, even across different hosts. Never split by role, side, vendor or download order.
-Verify hinted part numbers, then make a focused catalog search for gaps. If there is no compatible stock
-match, leave that mock, explain the gap and group all verified replacements together. Keep the design and
-fits unless asked to redesign. Use the returned geometry and checks. Avoid repeated searches and per-part edits.
+Verify hinted part numbers. Find compatible stock combinations for gaps before settling for a partial
+replacement. Consider a longer shoulder screw with a head spacer, or paired thinner thrust washers with
+the same total thickness and clearance. Collect and place these extras in the SAME group. Preserve the
+design and fits, verify dimensions and report any unsourced items. Use the returned geometry and checks.
 
 For other assembly work, plan by purpose before adding parts. Give one short `intent` for each distinct job. Group ALL parts
 with that job mated to the same host or to each other. On every add and mate repeat `together` (all moving

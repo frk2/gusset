@@ -691,22 +691,25 @@ ASSEMBLY.rigid("ring_seat", frame("rail", "side_nx"), frame("ring", "seat"), off
     assert not fit["is_error"], fit
     assert [c["part_number"] for c in calls(mcmaster_standin) if c["call"] == "download_cad"] == [
         "12345A678", "99999Z999", "12345A679"]
-    names = {"east", "west", "ring"}
+    names = {"east", "west", "ring", "backing"}
     assert set(fit["result"]["placed_by"]) == names
     assert [(s["kind"], s["name"]) for s in steps] == [("join", "east")]
     qtbot.waitUntil(lambda: (w.live.step or {}).get("phase") == "join", timeout=10000)
     assert set(w.live.waiting) == names and not w.live.collecting
     for n in names:
         move = [core.drawn_at[n].Value(i, 4) - core.placed(n).Value(i, 4) for i in (1, 2, 3)]
-        assert (move[0] < 0 if n == "west" else move[0] > 0) and math.hypot(*move[1:]) < 1e-5
+        assert (move[0] < 0 if n in {"west", "backing"} else move[0] > 0) and math.hypot(*move[1:]) < 1e-5
     bubble = core.guide_overlay.bubble
-    assert "2 × Flanged bronze sleeve bearing" in bubble["use"] and "Hardened axial thrust collar" in bubble["use"]
+    assert "3 × Flanged bronze sleeve bearing" in bubble["use"] and "Hardened axial thrust collar" in bubble["use"]
     for width in (640, 1100):
         runs = core.guide_overlay.layout(None, width, 720, 1)["runs"]
         words = " ".join(r[0] for r in runs if r[4] == "text")
         assert words == " ".join((bubble["title"] + " " + bubble["use"]).split())
     qtbot.waitUntil(_idle(w), timeout=15000)
     assert not core.drawn_at and not w.live.hover
+    # A follow-up adjustment on just one joint keeps the shared purpose for both review views.
+    _call(qtbot, w, "edit_joint", name="ring_seat", offset=65, comes_from="+x", intent=bubble["title"])
+    qtbot.waitUntil(_idle(w), timeout=15000)
     _call(qtbot, w, "show_me", title="Supports", views=[{"id": "seat", "parts": ["west"]}])
     w.show_scratchpad("T-1")
     qtbot.waitUntil(lambda: w.diff is not None and w.diff_list.isVisible(), timeout=30000)

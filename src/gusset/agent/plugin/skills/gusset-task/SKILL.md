@@ -158,13 +158,16 @@ Treat a whole pivot as one job, including both sides, bearings, bushings, thrust
 nut. Multiple stationary hosts on the mechanism are fine. Collect the replacements before placing any.
 Use the following two calls in place of individual fetch, frame, lock and joint calls.
 
-1. Read `mocks()` once. Verify vendor numbers and sizes, including any hinted by the mock. Search only for
-   missing or mismatched choices. Leave unavailable parts as mocks and report them. Never substitute an
+1. Read `mocks()` once. Use `read_part(name=...)` only for missing detail. Verify vendor numbers and sizes, including any hinted by the mock. Search only for
+   missing or mismatched choices. Check stock combinations for missing sizes: a longer bolt with a spacer
+   under its head, or stacked thrust washers to match the clearance and thickness. Include the extra parts in
+   the same two calls. Leave truly unavailable parts as mocks and report them. Never substitute an
    incompatible size or machine a bought part without permission. Include **all** verified replacements in
    one `collect_group(intent="Support and clamp the pivot", members={...})`. Key members by mock **part**,
    once per source, e.g. `{"bush": {"part_number": "...", "title": "Flanged bearing", "use": "Supports the shaft"},
    "ring": {"part_number": "...", "title": "Thrust washer", "use": "Sets end play"}}`.
    Use `component` instead of `part_number` for a bought component already in the project.
+   In collect_group, optional `extras` maps each additional **new instance name** to the same fields.
    Retry a failed download with a corrected list, keeping successes. The tool reuses those models.
 2. Use the returned STEP seats, local frames, world joint axes and instance positions directly. Call
    `place_group` **once** with that intent. Give `comes_from` for each **instance**, e.g.
@@ -173,7 +176,10 @@ Use the following two calls in place of individual fetch, frame, lock and joint 
    Give `frames` by mock part, e.g. `{"bush":{"seat":{"origin":[0,0,2],"z":[0,0,1],"kind":"plane"}}}` in
    the bought model's local coordinates. Match existing frame names or supply `frame_map`. Preserve joints
    and supply any edits inline, e.g. `joints={"seat_a":{"join":{"kind":"pressed"}}}`. Use the returned checks
-   to fix any errors. Use one assembly note and one Show me covering the group.
+   to fix any errors. In place_group give each extra its own direction and `extras` entry, e.g.
+   `{"spacer":{"target":"support/datum/axis","frame":"bottom","offset":10,"join":{"kind":"clamped","clamps":["bolt"]}}}`.
+   Use the extra's instance name in `frames` too. Use one assembly note and one Show me covering the group.
+   For `propose_task` also give each removed mock and each added component a note with a short why.
 
 ### Other placements
 

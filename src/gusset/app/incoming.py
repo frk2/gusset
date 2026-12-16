@@ -232,6 +232,13 @@ def join_group(tool: str, args: dict, intent: Any, together: Any, assembly: dict
     for old in groups:
         prior = set(old["parts"])
         same = old["intent"].casefold() == intent.casefold()
+        if "replacements" in old and prior.intersection(plan["parts"]):
+            raise ValueError("Use place_group to fit all collected instances and edit their joints together.")
+        if old.get("fitted") and tool == "edit_joint" and b in prior:
+            # A later adjustment to one seat must not split a replacement across its different hosts.
+            if members and members != prior:
+                raise ValueError(f"Keep the whole fitted group {old['parts']} or omit together for an adjustment.")
+            return dict(old, mates={**old["mates"], b: a})
         if prior == set(plan["parts"]) and same:
             plan = old
             break
@@ -1334,8 +1341,8 @@ class LiveChanges:
         points, around = [], []
         # Equal travel keeps a stack on the same side in order. Individual box lengths can make
         # a wide washer overtake its nut or pass through the head of the screw.
-        travel = max((max(1.2 * size_of(core.box_of([n], at={n: core.placed(n)})), 2 * GAP)
-                      for n in names), default=0) if step.get("group") else 0
+        boxes = {n: core.box_of([n], at={n: core.placed(n)}) for n in names}
+        travel = max(map(flyin.approach_distance, boxes.values())) if step.get("group") else None
         for member in members:
             name = member["name"]
             final = core.placed(name)
@@ -1345,16 +1352,14 @@ class LiveChanges:
                 start = h["now"]
                 self._drop_hover()
             target = self._target(name)
-            own = core.box_of([name], at={name: final})
+            own = boxes[name]
             toward = target.get("toward")
             member["why"] = WHY_AGENT if toward is not None else WHY_AXIS
             if toward is None and start is not None and not target.get("ref"):
                 was = core.box_of([name], at={name: start})
                 toward = _unit(centre(was)[i] - centre(own)[i] for i in range(3)) if was is not None else None
                 member["why"] = WHY_MOVED if toward is not None else WHY_AXIS
-            move = approach(own, target.get("axis"), rest, toward)
-            if travel:
-                move = tuple(x * travel for x in _unit(move))
+            move = approach(own, target.get("axis"), rest, toward, distance=travel)
             off = _moved(final, move)
             origin = target.get("origin")
             mark = core.target_box(target.get("ref"), origin, size_of(own))

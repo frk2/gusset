@@ -1047,26 +1047,31 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         return call("mocks")
 
     @server.tool(structured_output=True)
-    def collect_group(intent: str, members: dict[str, dict[str, str]], vendor: str = "mcmaster") -> dict[str, Any]:
+    def collect_group(intent: str, members: dict[str, dict[str, str]], vendor: str = "mcmaster",
+                      extras: dict[str, dict[str, str]] | None = None) -> dict[str, Any]:
         """Collect all bought replacements for one assembly job BEFORE placing any. One pivot stack includes
         bushings, thrust washers, shims, bolt and nut on both sides. members maps each mock PART (not instance)
-        to {part_number, title, use} or {component, title, use} for an existing project component. Uses
+        to {part_number, title, use} or {component, title, use} for an existing project component.
+        extras maps NEW instance names (e.g. spacers for a longer stock bolt) to the same fields. Uses
         vendor_fetch_cad once per missing model. Returns vendor data, exact seats, mock and bought frames,
         instance poses and world joints for place_group. On failure retry the corrected list, reusing successes."""
-        return call("collect_group", intent=intent, members=members, vendor=vendor)
+        return call("collect_group", intent=intent, members=members, vendor=vendor, extras=extras)
 
     @server.tool(structured_output=True)
     def place_group(intent: str, comes_from: dict[str, Any], frames: dict[str, dict[str, Any]] | None = None,
                     frame_map: dict[str, dict[str, str]] | None = None,
-                    joints: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+                    joints: dict[str, dict[str, Any]] | None = None,
+                    extras: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
         """Place a complete collect_group in ONE solve, retaining every joint. Repeat intent. comes_from maps
         EVERY INSTANCE name to a world direction toward its starting side (e.g. left "-x", right "+x").
         frames maps mock PART name to {frame name: {origin, z, x?, kind?} or "face/2"} in STEP coordinates.
         frame_map maps mock PART to {mock frame: bought frame}, unnecessary for same names. joints maps existing
         placing JOINT names to edits {join?, offset?, offset_rotate?, flip?}, including pressed or clamped joins.
+        extras maps each collected NEW instance to {target: existing host ref, frame: local frame, join,
+        offset?, offset_rotate?, flip?} for its rigid joint. Include its frames and comes_from by new name too.
         Returns placements by joint and solved checks. A failed fit can be retried without collecting again."""
         return call("place_group", intent=intent, comes_from=comes_from, frames=frames, frame_map=frame_map,
-                    joints=joints)
+                    joints=joints, extras=extras)
 
     @server.tool(structured_output=True)
     def lock_mock(part: str, component: str, frame_map: dict[str, str] | None = None, size: str | None = None,

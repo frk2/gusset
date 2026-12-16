@@ -221,15 +221,18 @@ async def replace_bearings(call) -> str:
                "collar": {"part_number": "99999Z999", "title": "Hardened axial thrust collar",
                           "use": "Sets the end play"}}
     await call("skills", {"name": "gusset-task"})
-    await call("collect_group", {"intent": intent, "members": members})
-    ways = {"east": "+x", "west": "-x", "ring": "+x"}
+    extras = {"backing": dict(members["sleeve"])}
+    await call("collect_group", {"intent": intent, "members": members, "extras": extras})
+    ways = {"east": "+x", "west": "-x", "ring": "+x", "backing": "-x"}
     await call("place_group", {"intent": intent, "comes_from": ways})
     members["collar"]["part_number"] = "12345A679"
-    await call("collect_group", {"intent": intent, "members": members})
+    await call("collect_group", {"intent": intent, "members": members, "extras": extras})
     await call("place_group", {"intent": intent, "comes_from": {"east": "+x"}})
     fit = {"intent": intent, "comes_from": ways,
            "frames": {"sleeve": {"seat": {"origin": [0, 0, 0], "z": [0, 0, 1]}}},
            "frame_map": {"collar": {"seat": "bottom"}},
+           "extras": {"backing": {"target": "rail/frame/side_nx", "frame": "bottom",
+                                  "offset": 80, "join": {"kind": "pressed"}}},
            "joints": {"east_seat": {"join": {"kind": "pressed"}}, "ring_seat": {"offset": 62}}}
     await call("place_group", {**fit, "frame_map": {"collar": {"seat": "nonexistent"}}})
     ok, out = await call("place_group", fit)

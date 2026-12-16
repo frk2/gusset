@@ -309,6 +309,7 @@ def test_tree_click_selects_body(qtbot, demo_project, fake_cli):
     assert "knob" in w.process_panel.toPlainText() and "PRINTED" in w.process_panel.toPlainText()
 
 
+@pytest.mark.pr_ui
 def test_model_tree_section_and_full_row_selection(qtbot, demo_project, fake_cli):
     w = open_window(qtbot, demo_project)
     tree = w.tree
@@ -332,21 +333,23 @@ def test_model_tree_section_and_full_row_selection(qtbot, demo_project, fake_cli
 
     rect = tree.visualItemRect(row)
     assert pixel(1, rect.center().y()) == QColor(theme.ACCENT)
-    y = rect.bottom() - 1  # inside the label, below the secondary text
-    assert pixel(rect.left() + 6, y) == QColor(theme.ACCENT_SOFT)
+    # Sample the transparent gap between thumbnail and text, clear of image edges at fractional scale.
+    y = rect.center().y()
+    assert pixel(rect.left() + tree.thumb_room - 3, y) == QColor(theme.ACCENT_SOFT)
     assert pixel(viewport.width() - 2, y) == QColor(theme.ACCENT_SOFT)
 
     heading = tree.visualItemRect(root)
     assert root.font(0).bold()
-    assert heading.height() >= tree.iconSize().height() + 16
+    assert tree.iconSize().height() < heading.height() <= 34
     assert all(not tree.topLevelItem(i).icon(0).isNull() for i in range(tree.topLevelItemCount()))
     assert pixel(viewport.width() - 2, heading.top() + 1) == QColor(theme.SURFACE_ALT)
     assert pixel(viewport.width() - 2, heading.center().y()) == QColor(theme.ACCENT_TINT)
     assert QColor(theme.ACCENT_SOFT) in [pixel(x, heading.center().y())
                                          for x in range(heading.left(), heading.left() + tree.iconSize().width())]
-    qtbot.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=QPoint(heading.left() // 2, heading.center().y()))
+    # Both the arrow and the section icon toggle the branch without moving the selection.
+    qtbot.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=QPoint(9, heading.center().y()))
     assert not root.isExpanded() and tree.currentItem() is row
-    qtbot.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=QPoint(heading.left() // 2, heading.center().y()))
+    qtbot.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=QPoint(28, heading.center().y()))
     assert root.isExpanded()
 
 

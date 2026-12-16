@@ -23,10 +23,10 @@ def test_status_tab_logs_a_build_and_an_error(qtbot, demo_project, tmp_path):
     assert any(e.message.startswith("assembly solved") for e in shown)
     assert not any(e.level == "debug" for e in shown)  # Info hides the steps' phases
 
-    # a rebuild after an edit (an unchanged part is read back in milliseconds, between two of the panel's looks): the
-    # top line says what the kernel is doing while it runs, then Idle
+    # a rebuild after an edit: the top line says what the kernel is doing while it runs, then Idle. The panel looks
+    # every 200 ms and a fast machine builds the part in less, so the part itself takes longer than that.
     bracket = demo_project / "parts" / "bracket.py"
-    bracket.write_text(bracket.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")
+    bracket.write_text(bracket.read_text(encoding="utf-8") + "\nimport time\ntime.sleep(1)\n", encoding="utf-8")
     seen: list[str] = []
     panel.timer.timeout.connect(lambda: seen.append(panel.now_label.text()))
     window.controller.regen_async()

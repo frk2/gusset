@@ -68,11 +68,13 @@ def test_the_window_imports_no_occt(tmp_path):
     ("offscreen", "offscreen"),
 ])
 def test_linux_viewer_platform(monkeypatch, requested, expected):
-    from gusset.qtenv import prepare_qt_platform
+    from gusset.qtenv import display_error, prepare_qt_platform
 
     monkeypatch.setenv("QT_QPA_PLATFORM", requested)
+    monkeypatch.delenv("DISPLAY", raising=False)
     prepare_qt_platform()
     assert os.environ["QT_QPA_PLATFORM"] == expected
+    assert bool(display_error()) == expected.startswith("xcb")
 
 
 @pytest.mark.pr_ui

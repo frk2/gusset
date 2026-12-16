@@ -86,7 +86,7 @@ def display_error() -> str | None:
     """Check the desktop before QApplication, which aborts if xcb cannot connect."""
     if not sys.platform.startswith("linux"):
         return None
-    platforms = os.environ["QT_QPA_PLATFORM"].split(";")
+    platforms = os.environ.get("QT_QPA_PLATFORM", "xcb").split(";")
     if any(p.partition(":")[0].lower() != "xcb" for p in platforms):
         return None  # keep explicit alternatives such as offscreen
     display = os.environ.get("DISPLAY")

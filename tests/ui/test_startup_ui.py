@@ -68,11 +68,32 @@ def test_the_window_imports_no_occt(tmp_path):
     ("offscreen", "offscreen"),
 ])
 def test_linux_viewer_platform(monkeypatch, requested, expected):
-    from gusset.qtenv import prepare_qt_platform
+    from gusset.qtenv import display_error, prepare_qt_platform
 
     monkeypatch.setenv("QT_QPA_PLATFORM", requested)
+    monkeypatch.delenv("DISPLAY", raising=False)
     prepare_qt_platform()
     assert os.environ["QT_QPA_PLATFORM"] == expected
+    assert bool(display_error()) == expected.startswith("xcb")
+
+
+@pytest.mark.pr_ui
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="OCCT uses X11 on Linux")
+@pytest.mark.parametrize("display", [None, ":59999"])
+def test_missing_x_display_exits_cleanly(tmp_path, monkeypatch, display):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "wayland;xcb")
+    if display is None:
+        monkeypatch.delenv("DISPLAY", raising=False)
+    else:
+        monkeypatch.setenv("DISPLAY", display)
+    result = _run("""
+        from gusset.app.main import main
+        sys.exit(main([]))
+    """, tmp_path)
+    assert result.returncode == 1, result.stderr  # a Qt abort would be -SIGABRT
+    assert len(result.stderr.splitlines()) == 1
+    assert (display or "DISPLAY is unset") in result.stderr
+    assert "XWayland" in result.stderr
 
 
 @pytest.mark.pr_ui

@@ -669,7 +669,7 @@ class CatalogToolsMixin:
     # ------------------------------------------------------------------ frames
     def component_frames(self, component: str, frames: dict[str, Any] | None = None, spec: dict[str, Any] | None = None,
                          remove: list[str] | None = None, propose: bool = False,
-                         datums: dict[str, Any] | None = None) -> dict[str, Any]:
+                         datums: dict[str, Any] | None = None, *, _tx=None) -> dict[str, Any]:
         """Show, propose or edit a bought component's joint frames, datums and spec card ([frames], [datums] and
         [spec] in its component.toml, which survive rebuilds). ``frames`` and ``datums`` map a name to a frame
         ({origin, z, x?, kind}) or to one of the component's faces or edges ("face/12", "face/12@end", "edge/4").
@@ -726,10 +726,13 @@ class CatalogToolsMixin:
             raise self._error(str(exc)) from exc
         doc["frames"], doc["datums"], doc["spec"] = new_frames, new_datums, new_spec
         text = component_file.render(doc)
-        with self._lock:
-            with self.history.transaction(f"frames of {component}", kind="component") as tx:
-                tx.write(f"components/{component}/component.toml", text)
-            self.regen([], components=[component])
+        if _tx is not None:  # a replacement group rebuilds all changed frames in its final solve
+            _tx.write(f"components/{component}/component.toml", text)
+        else:
+            with self._lock:
+                with self.history.transaction(f"frames of {component}", kind="component") as tx:
+                    tx.write(f"components/{component}/component.toml", text)
+                self.regen([], components=[component])
         return {"component": component, "frames": new_frames, "datums": new_datums, "spec": new_spec, "notes": notes,
                 "all_frames": sorted((self.results.get(component) or {}).get("frames") or {})}
 

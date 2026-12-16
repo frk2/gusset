@@ -168,6 +168,99 @@ class MockToolsMixin:
         return out
 
     # -------------------------------------------------------------- lock down
+    def replacement_plan(self, parts: list[str]) -> dict[str, dict]:
+        """Expand mock sources to the actual moving instances and their existing seats."""
+        asm = self._solved()
+        joints = {j["name"]: j for j in asm["joints"]}
+        seats = {}
+        for part in parts:
+            path = self._part_path(part, must_exist=True)
+            if part_header_kind(path.read_text(encoding="utf-8")) != "mock":
+                raise self._error(f"{part} is not a mock part")
+            instances = [i for i in asm["instances"] if i["source"] == part]
+            if not instances:
+                raise self._error(f"{part} has no instance to replace")
+            for i in instances:
+                n = i["name"]
+                j = joints.get(i.get("placed_by"))
+                if not j or i.get("floating"):
+                    raise self._error(f"{n} needs a placing joint before a grouped replacement")
+                host = j["b"] if j["a"]["instance"] == n else j["a"]
+                seats[n] = {"part": part, "host": host["instance"], "joint": j["name"], "type": j["type"],
+                            "pose": i["pose"], "world": j.get("world"), "offset": j.get("offset"),
+                            "join": j.get("join")}
+        return seats
+
+    def collect_replacement(self, part: str, vendor: str, member: dict) -> dict:
+        """Reuse this project's STEP or import it through the vendor's normal policy and history path."""
+        comp = member.get("component")
+        if not comp:
+            v = self._vendor(vendor, "cad")
+            pn = v.normalize(member["part_number"])
+            comp = next((c["component"] for c in self.vendor_components()
+                         if c["vendor"] == v.id and c["part_number"] == pn and not c["missing_model"]), None)
+            if not comp:
+                comp = self.vendor_fetch_cad(v.id, pn)["component"]
+        info = self.component_frames(comp)
+        geometry = self.joint_frames(comp)
+        faces = sorted(geometry["faces"], key=lambda f: -f.get("area", 0))
+        return {"component": comp, "source": info["provenance"], "spec": info["spec"],
+                "frames": info["all_frames"], "mock_frames": self.results[part]["frames"],
+                "bbox": self.results[comp]["metrics"]["bbox"],
+                "seats": [f for f in faces if f["type"] == "plane"][:8],
+                "cylinders": [f for f in faces if f["type"] == "cylinder"][:8]}
+
+    def place_replacements(self, replacements: dict[str, str], frames: dict, frame_map: dict,
+                           joints: dict) -> dict:
+        """Fit the collected group with a single solve. Keep the collected components on a failed fit."""
+        with self._lock:
+            seats = self.replacement_plan(list(replacements))
+            if (set(frames) | set(frame_map)) - replacements.keys():
+                raise self._error("Key frames and frame_map by mock part")
+            by_joint = {s["joint"]: n for n, s in seats.items()}
+            if set(joints) - by_joint.keys():
+                raise self._error(f"Edit only the group's placing joints: {', '.join(by_joint)}")
+            text = self._source_text()
+            for name, edit in joints.items():
+                if not isinstance(edit, dict) or set(edit) - {"join", "offset", "offset_rotate", "flip"}:
+                    raise self._error(f"{name}: give join, offset, offset_rotate or flip")
+                seat = seats[by_joint[name]]
+                kw = src.joint_kwargs(seat["type"], **{k: v for k, v in edit.items() if k != "join"})
+                if "join" in edit:
+                    if seat["type"] != "rigid":
+                        raise self._error(f"{name} is not rigid")
+                    join = self._join(edit["join"], {"instance": seat["host"]}, {"instance": by_joint[name]},
+                                      required=True)
+                    if join:
+                        kw["join"] = src.join_code(join)
+                text = src.set_kwargs(text, name, kw)
+                self._refuse_position_joint(text, name)
+            tx = self.history.transaction("Fit bought parts together", kind="catalog")
+            try:
+                with tx:
+                    for part, comp in replacements.items():
+                        available = set(self.results[comp].get("frames") or {})
+                        if frames.get(part):
+                            self.component_frames(comp, frames=frames[part], _tx=tx)
+                            available.update(frames[part])
+                        text, _, _ = self._relink(text, part, comp, frame_map.get(part, {}),
+                                                  list(self.results[part]["frames"]), sorted(available))
+                        tx.delete(f"parts/{part}.py")
+                    tx.write(ASSEMBLY_FILE, text)
+                    result = self.regen([], components=list({replacements[p] for p in frames}))
+                    asm = self._solved()
+                    placed = {i["name"]: i.get("placed_by") for i in asm["instances"] if i.get("placement")}
+                    if any(placed.get(n) != s["joint"] for n, s in seats.items()):
+                        raise self._error("The replacement lost a placing joint. Check the component frames.")
+            except Exception:
+                if tx.before:
+                    self._rebuild_paths(list(tx.before))
+                raise
+            return {"placed_by": {n: placed[n] for n in seats}, "assembly": result["assembly"],
+                    "checks": [{k: f[k] for k in ("rule", "message", "components", "joint", "severity") if k in f}
+                               for f in asm["findings"] if f["severity"] != "info"
+                               and set(f.get("components") or []) & seats.keys()]}
+
     def lock_mock(self, part: str, component: str, frame_map: dict[str, str] | None = None,
                   size: str | None = None, choices: dict[str, Any] | None = None) -> dict[str, Any]:
         """Lock a mock down to a bought component, as one history step: the component (a catalog id, a My

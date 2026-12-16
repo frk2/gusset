@@ -9,6 +9,10 @@ A modified bought part is a bought component (a T-slot rail, a shaft, a catalog 
 or turns to fit. It costs **a purchase plus a machining job**, and the bought part often has to be shipped to the
 maker first. So it is the **last resort**, and **only the user chooses it**.
 
+For ordinary hardware replacements follow the group instructions in `gusset:gusset-task`. Collect the
+whole stack with `collect_group`, then use `place_group` with one direction per instance. A vendor swap
+alone needs no machining. The permission rules below still apply to any modification.
+
 ## Never by default
 
 1. **Change the made parts first.** A bracket, adapter, spacer, clamp or plate you design can almost always take the

@@ -146,7 +146,8 @@ class MessageBox(QPlainTextEdit):
             # Qt wraps the placeholder too, but it is not in the document's line count.
             width = max(1, self.viewport().width() - int(2 * self.document().documentMargin()))
             bounds = self.fontMetrics().boundingRect(0, 0, width, 0, Qt.TextFlag.TextWordWrap, self.placeholderText())
-            lines = 2 if bounds.height() > self.fontMetrics().height() else 1
+            # One line can measure a pixel more than the font's height (rounding), so compare with 1.5 lines.
+            lines = 2 if bounds.height() > 1.5 * self.fontMetrics().height() else 1
         frame = 2 * (self.frameWidth() + int(self.document().documentMargin())) + 4
         self.setFixedHeight(lines * self.fontMetrics().lineSpacing() + frame)
 

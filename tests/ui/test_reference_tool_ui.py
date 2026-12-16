@@ -4,6 +4,7 @@ assembly.py as one undoable step. Driving dimensions from the Dimension tool the
 a value edited on one moves it directly, one too many is refused, and it follows the model when a part changes. A
 reference's menu renames and removes it; the view bar's Reference toggle hides all reference geometry."""
 
+import math
 import shutil
 
 import pytest
@@ -187,8 +188,12 @@ def test_reference_tools(qtbot, tmp_path, evidence_dir):
     assert tool.snap["join"] is None and "preview:axis" in tool.drawn, tool.snap  # nothing here to join
     w.viewer.click_at(pt.x(), pt.y())
     qtbot.waitUntil(lambda: "axis_1" in _refs(w), timeout=60000)
-    # where the click was, in whole millimetres (a pixel is about a millimetre here)
-    assert _refs(w)["axis_1"]["origin"][:2] == pytest.approx([40, 30], abs=1.5) and "coincident" not in _text(root)
+    # where the click was, in whole millimetres: off by at most that rounding and a pixel, whose size in millimetres
+    # depends on the view's size (the fonts and the screen set it)
+    steps = [w.viewer.point_to_widget("", at) for at in ((140, 30, 0), (40, 130, 0))]
+    pixel = max(100 / math.hypot(at.x() - pt.x(), at.y() - pt.y()) for at in steps)
+    assert _refs(w)["axis_1"]["origin"][:2] == pytest.approx([40, 30], abs=0.5 + 1.5 * pixel)
+    assert "coincident" not in _text(root)
 
     # Esc leaves the plane (the planes come back, the view turns back); Esc again ends the tool
     w.viewer.setFocus()

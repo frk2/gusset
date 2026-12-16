@@ -582,7 +582,9 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
 
     for i, b in enumerate(bodies):
         for pin in b.get("pins") or []:
-            group = joined.get(b.get("instance")) if b.get("additions_only") else None
+            # A replacement has two bodies under the same instance. Its removed mock belongs
+            # to the very same row as the new component, including when neither has a note.
+            group = joined.get(b.get("instance")) if b.get("additions_only") or not b.get("after") else None
             it = item(str(pin["label"]), pin.get("text", ""), group)
             it["kinds"].append("added" if b.get("additions_only") else change_kind(pin.get("kind") or pin.get("side")))
             it["targets"].append({"body": i, "points": pin.get("points") or [pin["point"]],

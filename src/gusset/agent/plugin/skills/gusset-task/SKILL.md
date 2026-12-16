@@ -152,6 +152,39 @@ else.
 
 ## Join a whole group with one purpose at once
 
+### Replacing hardware as a set
+
+Treat a whole pivot as one job, including both sides, bearings, bushings, thrust washers, shims, bolt and
+nut. Multiple stationary hosts on the mechanism are fine. Collect the replacements before placing any.
+Use the following two calls in place of individual fetch, frame, lock and joint calls.
+
+1. Read `mocks()` once. Use `read_part(name=...)` only for missing detail. Verify vendor numbers and sizes, including any hinted by the mock. Search only for
+   missing or mismatched choices. Check stock combinations for missing sizes: a longer bolt with a spacer
+   under its head, or stacked thrust washers to match the clearance and thickness. Include the extra parts in
+   the same two calls. Leave truly unavailable parts as mocks and report them. Never substitute an
+   incompatible size or machine a bought part without permission. Include **all** verified replacements in
+   one `collect_group(intent="Support and clamp the pivot", members={...})`. Key members by mock **part**,
+   once per source, e.g. `{"bush": {"part_number": "...", "title": "Flanged bearing", "use": "Supports the shaft"},
+   "ring": {"part_number": "...", "title": "Thrust washer", "use": "Sets end play"}}`.
+   Use `component` instead of `part_number` for a bought component already in the project.
+   In collect_group, optional `extras` maps each additional **new instance name** to the same fields.
+   Retry a failed download with a corrected list, keeping successes. The tool reuses those models.
+2. Use the returned STEP seats, local frames, world joint axes and instance positions directly. Call
+   `place_group` **once** with that intent. Give `comes_from` for each **instance**, e.g.
+   `{"bush_a":"+x","bush_b":"-x","ring_a":"+x","ring_b":"-x"}` for a stack fitted from opposite ends of X.
+   Read the actual world positions and axes to decide the side, including the bolt head and the nut at its tip.
+   Give `frames` by mock part, e.g. `{"bush":{"seat":{"origin":[0,0,2],"z":[0,0,1],"kind":"plane"}}}` in
+   the bought model's local coordinates. Match existing frame names or supply `frame_map`. Preserve joints
+   and supply any edits inline, e.g. `joints={"seat_a":{"join":{"kind":"pressed"}}}`. Use the returned checks
+   to fix any errors. In place_group give each extra its own direction and `extras` entry, e.g.
+   `{"spacer":{"target":"support/datum/axis","frame":"bottom","offset":10,"join":{"kind":"clamped","clamps":["bolt"]}}}`.
+   Use the extra's instance name in `frames` too. Use one assembly note and one Show me covering the group.
+   Only edit the returned seats in `place_group`. For an existing support such as a sleeve that stays in
+   the design, use `edit_joint` separately. Omit `together` on corrections. The fitted group is preserved.
+   For `propose_task` also give each removed mock and each added component a note with a short why.
+
+### Other placements
+
 Plan the groups **before adding parts**. Work out the mechanical purpose of each part. Collect **all** the parts
 with the same purpose that mate to a common part or to each other, including chains. Check every member against
 that purpose. Five bolts securing a plate belong together. A bearing on that plate supports a shaft and goes
@@ -170,8 +203,8 @@ separately. A bolt, washer and nut clamping an ear belong together even though t
   `91201A033`), and `use`, one short sentence on what it does in this design ("spreads the locknut's clamp on the
   bracket ear"), not what it is. A call without both is refused. Name a fetched part for what it is, not its part
   number: the part number is in its provenance already.
-- Replacing a mock with a bought part: `vendor_fetch_cad` (or `import_step`) with its `title` and `use`, then
-  `lock_mock` with its `comes_from`. The user watches the real part fly into the mock's place.
+- Replacing a lone mock instance with a bought part: `vendor_fetch_cad` (or `import_step`) with its `title` and `use`, then
+  `lock_mock` with its `comes_from`. For repeated instances use the group calls above.
 - Say which way each part goes in: every call that places or moves a part (`add_joint`, `edit_joint`, `fasten`,
   `place`, `fix_position`, `add_constraint`, `new_mock`, `lock_mock`, also a shortcut's call) needs `comes_from` (refused without it), a world direction [x, y, z] from its place toward
   where it comes from (or "+x", "-y", "above", "below"). Work it out from the part and how it is fitted, as a fitter

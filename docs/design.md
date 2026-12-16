@@ -1941,8 +1941,18 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   Four screws securing a plate go together, a bearing supporting a shaft on the same plate goes separately, and
   a bolt with its washer and nut forms one group. The agent judges purpose. Gusset checks the list, intent and
   mates and keeps them in the task's `groups.json`. A proposal waits for outstanding mates.
-  Each mate still solves in the sandbox. The live view collects the parts off screen, then frames all paths and
-  targets from the first member's side. Each member uses its own `comes_from` on the same clock. The group lands
+  For a hardware replacement the task agent calls `collect_group` once with all the chosen mock sources.
+  A pivot stack includes both ends, even when the bearings and clamp attach to different supports.
+  Additional stock parts (such as a head spacer) can join the same group as `extras`, each with its
+  own instance name, target, local frame and rigid join. A later joint adjustment retains the group.
+  Gusset expands sources to moving instances, holds the downloaded models off screen and returns their
+  seats, frames and existing joints. A failed download leaves the mocks seated. Retry with the corrected
+  list to reuse the project’s successful imports. One `place_group` supplies any frame and joint edits
+  and one world direction per instance. The replacement solves in one sandbox transaction. An ordinary
+  `lock_mock` on repeated instances also needs a direction for each instance.
+  For individual calls each mate still solves in the sandbox. The live view collects the parts off screen, then frames all paths and
+  targets from the first member's side. Each member uses its own `comes_from` on the same clock.
+  Equal travel keeps same-side parts in order. The caption wraps the whole purpose and counted list. The group lands
   and pulses together. One lower-left balloon shows the purpose and lists the parts by size, counting repeated
   instances of each source. With reduced motion they appear together in place. The same group becomes one Diff
   row and a task Show me naming a member frames the group, keeping its notes and measurements.

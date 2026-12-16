@@ -141,6 +141,8 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
             return await save_skill(call, prompt)
         if low.startswith("changes requested on task"):
             return await revise_task(call, prompt)
+        if "replace the sleeve bearings and collar" in low:
+            return await replace_bearings(call)
         if "gland, grip and knob" in low:
             return await whole_task(call)
         if "raise the cable hole" in low:
@@ -209,6 +211,32 @@ async def run_turn(argv: list[str], prompt: str, record: dict) -> str:
             return f"new_part failed: {out}"
         await call("list_project", {})
         return "The project is loaded."
+
+
+async def replace_bearings(call) -> str:
+    """Exercise the same task MCP schemas as a model, including a missing STEP and a corrected order."""
+    intent = "Support the rotating shaft at both ends and locate the thrust collar against the outside bearing"
+    members = {"sleeve": {"part_number": "12345A678", "title": "Flanged bronze sleeve bearing",
+                          "use": "Supports the shaft"},
+               "collar": {"part_number": "99999Z999", "title": "Hardened axial thrust collar",
+                          "use": "Sets the end play"}}
+    await call("skills", {"name": "gusset-task"})
+    extras = {"backing": dict(members["sleeve"])}
+    await call("collect_group", {"intent": intent, "members": members, "extras": extras})
+    ways = {"east": "+x", "west": "-x", "ring": "+x", "backing": "-x"}
+    await call("place_group", {"intent": intent, "comes_from": ways})
+    members["collar"]["part_number"] = "12345A679"
+    await call("collect_group", {"intent": intent, "members": members, "extras": extras})
+    await call("place_group", {"intent": intent, "comes_from": {"east": "+x"}})
+    fit = {"intent": intent, "comes_from": ways,
+           "frames": {"sleeve": {"seat": {"origin": [0, 0, 0], "z": [0, 0, 1]}}},
+           "frame_map": {"collar": {"seat": "bottom"}},
+           "extras": {"backing": {"target": "rail/frame/side_nx", "frame": "bottom",
+                                  "offset": 80, "join": {"kind": "pressed"}}},
+           "joints": {"east_seat": {"join": {"kind": "pressed"}}, "ring_seat": {"offset": 62}}}
+    await call("place_group", {**fit, "frame_map": {"collar": {"seat": "nonexistent"}}})
+    ok, out = await call("place_group", fit)
+    return "Fitted both bearings and collar." if ok else str(out)
 
 
 async def dispatch(call, prompt: str) -> str:

@@ -232,6 +232,13 @@ def join_group(tool: str, args: dict, intent: Any, together: Any, assembly: dict
     for old in groups:
         prior = set(old["parts"])
         same = old["intent"].casefold() == intent.casefold()
+        if "replacements" in old and prior.intersection(plan["parts"]):
+            raise ValueError("Use place_group to fit all collected instances and edit their joints together.")
+        if old.get("fitted") and tool == "edit_joint" and b in prior:
+            # A later adjustment to one seat must not split a replacement across its different hosts.
+            if members and members != prior:
+                raise ValueError(f"Keep the whole fitted group {old['parts']} or omit together for an adjustment.")
+            return dict(old, mates={**old["mates"], b: a})
         if prior == set(plan["parts"]) and same:
             plan = old
             break
@@ -742,17 +749,21 @@ class GuideOverlay:
         runs: list[tuple[str, float, float, int, str, bool]] = []
         left, right = x + pad + 2 * chip + 6 * scale, x + w - pad
         if b.get("group"):
+            from .diff_callouts import _width
+
+            # Measure the status too. The full purpose and the counted parts always wrap, never elide.
+            indent = max(_width(word, small) for word in ("Joining", "Joined")) * 1.1 + 8 * scale
             # Keep the lower edge fixed. Extra rows grow up only when the whole list will not fit.
-            titles = wrap_caption(b["title"], big, (right - left) / 1.07)
-            lines = wrap_caption(b["use"], small, right - left - 52 * scale)
+            titles = wrap_caption(b["title"], big, (right - left) / 1.15)
+            lines = wrap_caption(b["use"], small, (right - left - indent) / 1.04)
             extra = (len(titles) - 1) * (big + gap) + (len(lines) - 1) * (small + gap)
             y, h, row1 = y - extra, h + extra, row1 - extra
             for i, line in enumerate(titles):
-                _run(runs, line, left, right, row1 + i * (big + gap), big, "text", True)
+                runs.append((line, left, row1 + i * (big + gap), big, "text", True))
             row2 -= (len(lines) - 1) * (small + gap)
             _run(runs, b["to"], left, right, row2, small, "accent", True)
             for i, line in enumerate(lines):
-                _run(runs, line, left + 52 * scale, right, row2 + i * (small + gap), small, "text", False)
+                runs.append((line, left + indent, row2 + i * (small + gap), small, "text", False))
         else:
             at = _run(runs, b["title"], left, right, row1, big, "text", True)
             if b.get("by"):  # who makes or sells it
@@ -991,15 +1002,24 @@ class LiveChanges:
     def _collect(self, groups: list[dict], names: set[str]) -> None:
         """Hold loose additions and intermediate solves off screen. Only complete joins enter the play queue."""
         plans = {n: g for g in groups if len(g["parts"]) > 1 for n in g["parts"]}
+        # A STEP first appears under its source name. Its eventual instances can have entirely different names.
+        sources = {n for g in groups for n in g.get("sources", [])}
         for n in list(self.collecting):
             if n not in names:
                 del self.collecting[n]
-            elif n not in plans:
+            elif n not in plans and n not in sources:
                 self.queue.append(self.collecting.pop(n))
         ready = []
         pending = {q["name"] for q in self.queue}
         for q in self.queue:
             n = q["name"]
+            if q["kind"] == "arrive" and n in sources:
+                # A held download has no visible step. Only the eventual group gets a number.
+                seen = self.seen[q["task"]]
+                if n in seen:
+                    seen.remove(n)
+                self.collecting[n] = q
+                continue
             if q.get("group") or n not in plans:
                 ready.append(q)
                 continue
@@ -1016,6 +1036,8 @@ class LiveChanges:
                 head, *others = [self.collecting.pop(p) for p in parts]
                 seen = self.seen[head["task"]]
                 seen[:] = [p for p in seen if p not in parts[1:]]
+                if parts[0] not in seen:
+                    seen.append(parts[0])
                 ready.append(dict(head, others=others, group=group))
         self.queue = ready
 
@@ -1321,6 +1343,10 @@ class LiveChanges:
         rest = core.box_of(skip=set(self._names()))
         paths = {}
         points, around = [], []
+        # Equal travel keeps a stack on the same side in order. Individual box lengths can make
+        # a wide washer overtake its nut or pass through the head of the screw.
+        boxes = {n: core.box_of([n], at={n: core.placed(n)}) for n in names}
+        travel = max(map(flyin.approach_distance, boxes.values())) if step.get("group") else None
         for member in members:
             name = member["name"]
             final = core.placed(name)
@@ -1330,14 +1356,14 @@ class LiveChanges:
                 start = h["now"]
                 self._drop_hover()
             target = self._target(name)
-            own = core.box_of([name], at={name: final})
+            own = boxes[name]
             toward = target.get("toward")
             member["why"] = WHY_AGENT if toward is not None else WHY_AXIS
             if toward is None and start is not None and not target.get("ref"):
                 was = core.box_of([name], at={name: start})
                 toward = _unit(centre(was)[i] - centre(own)[i] for i in range(3)) if was is not None else None
                 member["why"] = WHY_MOVED if toward is not None else WHY_AXIS
-            move = approach(own, target.get("axis"), rest, toward)
+            move = approach(own, target.get("axis"), rest, toward, distance=travel)
             off = _moved(final, move)
             origin = target.get("origin")
             mark = core.target_box(target.get("ref"), origin, size_of(own))
@@ -1436,7 +1462,7 @@ class LiveChanges:
                 return
             drawn = {}
             for n, path in paths.items():
-                drawn[n] = path.at(phase, t)
+                drawn[n] = path.off if group and phase == "hold" else path.at(phase, t)
                 if path.riders:
                     back = pose.mul(drawn[n], pose.inv(path.final))
                     drawn.update({r: pose.mul(back, core.placed(r)) for r in path.riders if r in core.items})

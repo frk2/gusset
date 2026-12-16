@@ -637,3 +637,87 @@ def test_loose_group_waits_and_unrelated_bearing_is_separate(qtbot, demo_project
     qtbot.waitUntil(lambda: w.diff is not None and w.diff_list.isVisible(), timeout=30000)
     assert any("spacer_on_foot_1" in it["text"] or "foot_1↔spacer" in it["text"] for it in w.diff_list.items)
     w.close()
+
+
+@pytest.mark.pr_ui
+def test_agent_collects_then_replaces_a_stack(qtbot, tmp_path, fake_cli, mcmaster_standin, monkeypatch):
+    from tests.conftest import read_log
+    from tests.fixtures.mcmaster_standin import calls
+    from tests.ui.helpers import wait_agents
+
+    monkeypatch.setenv("GUSSET_REDUCED_MOTION", "0")
+    project = tmp_path / "bearings"
+    (project / "parts").mkdir(parents=True)
+    shutil.copy(MOCK_DEMO / "gusset.toml", project)
+    shutil.copytree(MOCK_DEMO / "components/rail_2020x300", project / "components/rail_2020x300")
+    for part in ("sleeve", "collar"):
+        (project / f"parts/{part}.py").write_text('''from build123d import *
+from gusset import mock
+PART = mock("Bearing hardware", becomes="bought")
+result = Cylinder(13, 7)
+FRAMES = {"seat": Location((0, 0, 0))}
+''')
+    (project / "assembly.py").write_text('''from gusset.assembly import *
+ASSEMBLY = Assembly("Support")
+ASSEMBLY.add("rail", "rail_2020x300", ground=True)
+ASSEMBLY.add("east", "sleeve")
+ASSEMBLY.add("west", "sleeve")
+ASSEMBLY.add("ring", "collar")
+ASSEMBLY.rigid("east_seat", frame("rail", "side_nx"), frame("east", "seat"), offset=-42)
+ASSEMBLY.rigid("west_seat", frame("rail", "side_nx"), frame("west", "seat"), offset=42)
+ASSEMBLY.rigid("ring_seat", frame("rail", "side_nx"), frame("ring", "seat"), offset=-60)
+''')
+    w = open_window(qtbot, project, count=3)
+    w.resize(1500, 950)
+    qtbot.waitUntil(lambda: w.session.status is not None and w.session.status.ok, timeout=20000)
+    core = w.viewer.core
+    steps = []
+    play = w.live._next
+
+    def record():
+        play()
+        if w.live.step:
+            steps.append(w.live.step)
+
+    monkeypatch.setattr(w.live, "_next", record)
+    w.agent.input.setPlainText("Replace the sleeve bearings and collar")
+    w.agent._on_send()
+    wait_agents(qtbot, w)
+    log = next(r for r in read_log(fake_cli) if "place_group" in r["tools"])
+    skill, failed, blocked, retry, incomplete, bad_frame, fit = log["tool_calls"]
+    assert "place_group" in skill["result"]["body"]
+    assert list(failed["result"]["failed"]) == ["collar"] and blocked["is_error"]
+    assert not retry["result"]["failed"] and incomplete["is_error"] and bad_frame["is_error"]
+    assert not fit["is_error"], fit
+    assert [c["part_number"] for c in calls(mcmaster_standin) if c["call"] == "download_cad"] == [
+        "12345A678", "99999Z999", "12345A679"]
+    names = {"east", "west", "ring", "backing"}
+    assert set(fit["result"]["placed_by"]) == names
+    assert [(s["kind"], s["name"]) for s in steps] == [("join", "east")]
+    qtbot.waitUntil(lambda: (w.live.step or {}).get("phase") == "join", timeout=10000)
+    assert set(w.live.waiting) == names and not w.live.collecting
+    for n in names:
+        move = [core.drawn_at[n].Value(i, 4) - core.placed(n).Value(i, 4) for i in (1, 2, 3)]
+        assert (move[0] < 0 if n in {"west", "backing"} else move[0] > 0) and math.hypot(*move[1:]) < 1e-5
+    bubble = core.guide_overlay.bubble
+    assert bubble["step"] == 1
+    assert "3 × Flanged bronze sleeve bearing" in bubble["use"] and "Hardened axial thrust collar" in bubble["use"]
+    for width in (640, 1100):
+        runs = core.guide_overlay.layout(None, width, 720, 1)["runs"]
+        words = " ".join(r[0] for r in runs if r[4] == "text")
+        assert words == " ".join((bubble["title"] + " " + bubble["use"]).split())
+    qtbot.waitUntil(_idle(w), timeout=15000)
+    assert not core.drawn_at and not w.live.hover
+    # A follow-up adjustment on just one joint keeps the shared purpose for both review views.
+    _call(qtbot, w, "edit_joint", name="ring_seat", offset=65, comes_from="+x", intent=bubble["title"])
+    qtbot.waitUntil(_idle(w), timeout=15000)
+    _call(qtbot, w, "show_me", title="Supports", views=[{"id": "seat", "parts": ["west"]}])
+    w.show_scratchpad("T-1")
+    qtbot.waitUntil(lambda: w.diff is not None and w.diff_list.isVisible(), timeout=30000)
+    rows = w.diff_list.items
+    assert len(rows) == 1 and set(rows[0]["subjects"]) == names, rows
+    w.diff_list.picked.emit(rows[0]["key"])
+    assert set(core.diff_focus_about) == names
+    w.diff_list.picked.emit("view:seat")
+    assert set(core.show_me_state["keep"]) == names
+    w.close()

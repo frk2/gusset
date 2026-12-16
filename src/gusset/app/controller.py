@@ -46,6 +46,15 @@ DISPATCHER = "dispatcher"  # the main agent's id: it answers and hands changes t
 ALIASES = {"history": "history_summary", "versions": "version_timeline"}
 
 
+def _instance_ways(names: list[str], directions: Any) -> dict:
+    if not isinstance(directions, dict) or set(directions) != set(names):
+        raise ServiceError(f"Give comes_from as a map of instance name to direction for exactly {names}")
+    ways = {n: parse_way(directions[n]) for n in names}
+    if not all(ways.values()):
+        raise ServiceError("Every instance needs its own comes_from")
+    return ways
+
+
 def _took(t0: float) -> str:
     dt = time.perf_counter() - t0
     return f"{dt * 1000:.0f} ms" if dt < 1 else f"{dt:.1f} s"
@@ -592,6 +601,16 @@ class AppController(QObject):
                 raise ServiceError(str(exc)) from exc
             if is_mutating(tool, args):
                 tid = mine or tasks.open_id
+                if tool in ("collect_group", "place_group"):
+                    try:
+                        with self._defer_results(last_only=True):
+                            out = self._replacement_group(tool, args, service, tid)
+                    except ValueError as exc:
+                        raise ServiceError(str(exc)) from exc
+                    finally:
+                        tasks.note_drawn(tid)
+                    self._report(self.agentChanged, tid, out["intent"])
+                    return out
                 missing = [k for k, v in (("title", title), ("use", use)) if not str(v or "").strip()]
                 if tool in USE_TOOLS and missing:  # decided with Faraz on 2026-12-09 (guided assembly, Q3 A)
                     raise ServiceError(
@@ -607,17 +626,28 @@ class AppController(QObject):
                         "screw or bolt from its head's side, tip first; a nut from the screw's tip; a part on a face "
                         "from outside the face; a shaft from the end it slides in from). Call it again with it.")
                 try:
-                    way = parse_way(comes_from)
+                    ways = {}
+                    per_instance = tool == "lock_mock" and isinstance(comes_from, dict)
+                    way = None if per_instance else parse_way(comes_from)
                     group = None
                     if tool == "add_component" and int(args.get("count", 1)) > 1 and together is None:
                         raise ValueError("For repeated instances give `intent` and `together` with every instance name.")
                     if needs_way(tool, args) or together is not None:
                         group = join_group(tool, args, intent, together, service.assembly, tasks.join_groups(tid))
+                    if tool == "lock_mock":
+                        names = [i["name"] for i in (service.assembly or {}).get("instances", [])
+                                 if i["source"] == args["part"]]
+                        if len(names) > 1 or per_instance:
+                            ways = _instance_ways(names, comes_from)
+                            way = None
                 except ValueError as exc:
                     raise ServiceError(str(exc)) from exc
                 try:
                     with self._defer_results(last_only=bool(together)) if way or group or title else nullcontext():
                         out = self._call_service(tool, args, service, agent=mine)
+                        if tid and ways:
+                            for n, direction in ways.items():
+                                tasks.note_way(tid, [out["placed_by"].get(n, n)], direction)
                         if tid and way is not None:
                             tasks.note_way(tid, way_keys(tool, args, out), way)
                         if tid and (use or title):
@@ -626,6 +656,8 @@ class AppController(QObject):
                             placed = out["placed"]
                             group.update(parts=[placed], mates={placed: (out.get("joint") or {}).get("target", "")})
                         if tid and group and group["parts"]:
+                            if tool in ("vendor_fetch_cad", "import_step") and out.get("component"):
+                                group.setdefault("sources", []).append(out["component"])
                             contents = group_contents(group["parts"], service.assembly or {}, tasks.uses(tid))
                             tasks.note_group(tid, dict(group, contents=contents))
                 finally:
@@ -634,6 +666,73 @@ class AppController(QObject):
                     self._report(self.agentChanged, tid, change_words(tool, args, out))
                 return out
         return self._call_service(tool, args, service, agent=mine)
+
+    def _replacement_group(self, tool: str, args: dict, service: ProjectService, tid: str) -> dict:
+        """Collect by source, place by instance. Only publish the scene after saving the whole plan."""
+        tasks = self.tasks
+        intent = " ".join((args.get("intent") or "").split())
+        if not intent:
+            raise ServiceError("Give the group's shared intent")
+        groups = tasks.join_groups(tid)
+        group = next((g for g in groups if g["intent"] == intent and "replacements" in g), None)
+        if tool == "collect_group":
+            members = args.get("members")
+            extras = args.get("extras") or {}
+            if not isinstance(members, dict) or members.keys() & extras.keys():
+                raise ServiceError("Give members by mock part and extras by new instance name")
+            seats = service.replacement_plan(list(members), list(extras))
+            if len(seats) < 2:
+                raise ServiceError("Use lock_mock or place for one instance")
+            items = members | extras
+            for part, member in items.items():
+                if not isinstance(member, dict) or not all(str(member.get(k) or "").strip() for k in ("title", "use")):
+                    raise ServiceError(f"{part} needs title and use")
+                if bool(member.get("part_number")) == bool(member.get("component")):
+                    raise ServiceError(f"{part} needs a vendor part_number or an existing component")
+            if any(g is not group and set(seats).intersection(g["parts"]) for g in groups):
+                raise ServiceError("Keep all replacements in their original group with the same intent")
+            if group and not set(group["parts"]) <= seats.keys():
+                raise ServiceError("Keep all collected parts when retrying a group")
+            collected, failed = {}, {}
+            for part, member in items.items():
+                try:
+                    item = service.collect_replacement(part if part in members else None,
+                                                       args.get("vendor", "mcmaster"), member)
+                except ServiceError as exc:
+                    failed[part] = str(exc)
+                    continue
+                collected[part] = item
+                tasks.note_use(tid, [item["component"]], member["use"], member["title"])
+            replacements = {part: item["component"] for part, item in collected.items()}
+            tasks.note_group(tid, {"intent": intent, "parts": list(seats), "replacements": replacements,
+                                   "extras": list(extras), "sources": list(replacements.values()),
+                                   "missing": list(failed)})
+            return {"intent": intent, "instances": seats, "collected": collected, "failed": failed,
+                    "next": "Retry collect_group with the corrected list" if failed else
+                            "Call place_group once with comes_from for each instance. Include all joins and offsets "
+                            "for these seats only. Adjust existing supports separately with edit_joint without together."}
+
+        if not group or group.get("missing"):
+            raise ServiceError("Finish collect_group with every part and the same intent before placing")
+        ways = _instance_ways(group["parts"], args.get("comes_from"))
+        replacements = group["replacements"]
+        extras = args.get("extras") or {}
+        if set(group["extras"]) != extras.keys():
+            raise ServiceError(f"Give extras with a target, frame and join for each of {group['extras']}")
+        seats = service.replacement_plan(list(replacements.keys() - extras.keys()), list(extras))
+        if set(seats) != ways.keys():
+            raise ServiceError("The group's instances changed. Collect the updated group first.")
+        out = service.place_replacements(replacements, args.get("frames") or {}, args.get("frame_map") or {},
+                                         args.get("joints") or {}, extras)
+        for name, way in ways.items():
+            tasks.note_way(tid, [out["placed_by"][name]], way)
+        contents = group_contents(group["parts"], service.assembly, tasks.uses(tid))
+        tasks.note_group(tid, {"intent": intent, "parts": group["parts"], "contents": contents, "fitted": True,
+                               "mates": out["mates"]})
+        return {**out, "intent": intent, "contents": contents, "components": replacements,
+                "removed_mocks": sorted(replacements.keys() - extras.keys()),
+                "review": "Give every removed mock and added component a note and why, plus one assembly note. "
+                          "If a joint needs correction, omit together. Gusset retains the fitted group."}
 
     def _call_service(self, tool: str, args: dict[str, Any], service: ProjectService, agent: str | None = None) -> Any:
         tasks = self.tasks

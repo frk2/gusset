@@ -4,14 +4,22 @@ import ctypes
 import faulthandler
 import json
 import os
+import signal
 import time
 from pathlib import Path
 
 
 def pytest_configure(config):
+    supervisor = int(os.environ.pop("GUSSET_PROBE_SUPERVISOR"))
+    prctl = ctypes.CDLL(None).prctl
+    # A cancelled terminal can take the supervisor and Xvfb away together.
+    # Even a worker stuck inside a GL call must exit if its parent disappears.
+    prctl(1, signal.SIGKILL, 0, 0, 0)  # PR_SET_PDEATHSIG
+    if os.getppid() != supervisor:
+        raise SystemExit("probe supervisor exited during startup")
     # Under Yama scope 1 let the parent's debugger trace this worker, even though
     # the debugger itself is a sibling process. Never allow arbitrary tracers.
-    ctypes.CDLL(None).prctl(0x59616D61, os.getppid(), 0, 0, 0)  # PR_SET_PTRACER
+    prctl(0x59616D61, supervisor, 0, 0, 0)  # PR_SET_PTRACER
     config.pluginmanager.register(ProbeEvents(config))
 
 

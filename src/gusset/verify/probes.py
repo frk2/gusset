@@ -149,7 +149,8 @@ def run_probes(args: list[str], targets: list[str], root: Path, env: dict[str, s
     results = ET.Element("testsuites")
     with tempfile.TemporaryDirectory() as tmp, log.open("wb") as output:
         events = Path(tmp) / "events"
-        env = dict(env, GUSSET_PROBE_EVENTS=str(events), GUSSET_PROBE_LIMIT=str(limit), PYTHONUNBUFFERED="1")
+        env = dict(env, GUSSET_PROBE_EVENTS=str(events), GUSSET_PROBE_LIMIT=str(limit),
+                   GUSSET_PROBE_SUPERVISOR=str(os.getpid()), PYTHONUNBUFFERED="1")
         while targets:
             events.write_bytes(b"")
             events.with_suffix(".stack").write_bytes(b"")

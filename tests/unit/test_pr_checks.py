@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -128,25 +129,34 @@ def test_probe(index):
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux PR supervisor")
-def test_cancelling_supervisor_reaps_its_private_worker(tmp_path):
+@pytest.mark.parametrize("sig", [signal.SIGTERM, 9])
+def test_cancelling_supervisor_stops_its_private_worker(tmp_path, sig):
     path = tmp_path / "test_cancel.py"
-    path.write_text("""
+    path.write_text(f"""
 import os
-import signal
 import time
 from pathlib import Path
 
 def test_cancel():
     Path("worker").write_text(str(os.getpid()))
-    os.kill(os.getppid(), signal.SIGTERM)
+    os.kill(os.getppid(), {int(sig)})
     time.sleep(5)
 """)
     result = subprocess.run(
         [sys.executable, "-m", "gusset.verify.probes", "--junitxml=results.xml", path.name],
         cwd=tmp_path, env=dict(os.environ, PYTEST_DISABLE_PLUGIN_AUTOLOAD="1"),
     )
-    assert result.returncode == 128 + signal.SIGTERM
-    assert not Path("/proc", (tmp_path / "worker").read_text()).exists()
+    assert result.returncode == (128 + sig if sig == signal.SIGTERM else -sig)
+    worker = Path("/proc", (tmp_path / "worker").read_text(), "stat")
+    deadline = time.monotonic() + 2
+    while worker.exists():
+        try:
+            if worker.read_text().split()[2] == "Z":  # orphan waiting to be reaped
+                break
+        except FileNotFoundError:
+            break
+        assert time.monotonic() < deadline, "probe worker survived its supervisor"
+        time.sleep(0.01)
 
 
 def test_renderer_choice_is_local_to_the_checks(monkeypatch):

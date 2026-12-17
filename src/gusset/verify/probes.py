@@ -137,6 +137,12 @@ def _watch(proc: subprocess.Popen, events: Path, log: Path, env: dict[str, str])
     return suite, nodes[nodes.index(active) + 1:]
 
 
+def _terminate(signum, frame):
+    # The worker has a separate session, so cancellation of the runner's
+    # process group must unwind through the worker cleanup below.
+    raise SystemExit(128 + signum)
+
+
 def run_probes(args: list[str], targets: list[str], root: Path, env: dict[str, str], xml: Path, log: Path,
                limit: float = LIMIT) -> int:
     """Run all selected probes once. On a normal run leave pytest's own JUnit file untouched."""
@@ -150,12 +156,16 @@ def run_probes(args: list[str], targets: list[str], root: Path, env: dict[str, s
             xml.unlink(missing_ok=True)
             cmd = [sys.executable, "-m", "pytest", f"--rootdir={root}", "-p", "gusset.verify.probe_events", *args, f"--junitxml={xml}", *targets]
             proc = subprocess.Popen(cmd, cwd=root, env=env, start_new_session=True, stdout=output, stderr=subprocess.STDOUT)
+            previous = signal.signal(signal.SIGTERM, _terminate)
             try:
                 suite, targets = _watch(proc, events, log, env)
             finally:
-                if proc.returncode is None:
+                signal.signal(signal.SIGTERM, previous)
+                if proc.returncode is None or proc.returncode < 0:
+                    # A crashing worker can leave kernel and WebEngine children behind too.
                     with contextlib.suppress(ProcessLookupError):
                         os.killpg(proc.pid, signal.SIGKILL)
+                if proc.returncode is None:
                     proc.wait(timeout=5)
             if suite is None:
                 if not len(results):

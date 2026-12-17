@@ -106,4 +106,19 @@ class VendorSearch:
             return result
         out = {k: v for k, v in result.items() if k != "rows"}
         out["results"] = [{k: v for k, v in h.items() if k != "columns"} for h in result["results"]]
+        if self.by_agent and len(result["rows"]) > len(out["results"]):
+            # A family can switch units midway down the table. Show a sample even
+            # for columns that don't appear in the first page of key specs.
+            from .spec_filters import row_columns
+
+            examples: dict[str, list[str]] = {}
+            for row in result["rows"]:
+                for key, value in row_columns(row).items():
+                    if key not in examples and len(examples) >= 16:
+                        continue
+                    values = examples.setdefault(key, [])
+                    if len(values) < 3 and value not in values:
+                        values.append(value)
+            if examples:
+                out["filter_examples"] = examples
         return out

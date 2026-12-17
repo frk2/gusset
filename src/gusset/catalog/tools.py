@@ -135,13 +135,19 @@ class CatalogToolsMixin:
                 out = VendorSearch(cat, query, family=family, filters=filters, by_agent=True).run()
             except VendorSearchError as exc:
                 raise self._error(str(exc)) from exc
-            if not out["results"] and out.get("families"):
+            if limit and limit > 0:
+                out["results"] = out["results"][:limit]
+            if not out["results"] and filters and family:
+                out.setdefault("note", "No parts matched. Check the family and filter spelling. When the column "
+                               "heading includes the unit, use just the number as its value.")
+            elif not out["results"] and out.get("families"):
                 out["note"] = ("a broad search: it lists product families, not parts. Search again with family=<a "
                                "title from families>, or with more specific words (size, material)")
-            elif out["results"] and not filters:
-                out["note"] = ("the rows come in the vendor's order, not by your query's sizes: narrow them with "
-                               "filters={<a spec column of the rows>: <value>}, e.g. {\"Thread Size\": \"M3\", "
-                               "\"Lg.\": \"10\"}")
+            elif out["results"] and (not filters or len(out["results"]) < out["total"]):
+                out.setdefault("note", f"Showing {len(out['results'])} of {out['total']} in vendor order. "
+                               "Narrow with filters={column: value}. Copy units as shown, e.g. "
+                               "{\"Lg., mm\": \"10\"}. filter_examples are samples only. Verify exact sizes with "
+                               "vendor_lookup.")
         else:
             out = {"catalog": cat.id, "query": query, "results": sources.search_offline(cat, query, int(limit or 8))}
         out["name"] = cat.name

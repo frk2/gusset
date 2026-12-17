@@ -685,6 +685,11 @@ Ctrl+Shift+R, hides datums and all reference geometry; both remembered).
   `<gusset-selection>` block: `{"topology": "dimension", "name", "text", "value", "status", "refs", ...}`, a
   constraint's and a reference's by name, a datum's with its component and `ref` (`swingarm/datum/pivot`), a
   joint's with its type and sides. Bridge and Mock take only the components in the selection.
+- For exploratory measurements, `measure(queries=[...])` takes a list of `a`, optional `b` and optional `kind`
+  using the same references as a dimension. The kernel measures them against one solved pose and returns
+  a value with units or an error per row, in order. Nothing is staged, drawn or added to history.
+  `joint_frames` accepts `compact=True` for a face table and `face_indices` to inspect specific faces,
+  even small planes. The frame coordinates are local to the part.
 - Agent tools: `add_dimension`, `add_constraint` (the same name replaces; one that cannot be measured is refused
   and undone), `remove` (removing an instance removes what references it), `component_frames(datums=...)`;
   `list_assembly` and `check_assembly` list them. The whole-task diff lists each dimension or constraint added,
@@ -1387,7 +1392,9 @@ STEP end cap: everything bought comes from the catalog (1 DOF, no interference, 
   M parts". The picks narrow the rows McMaster already sent (it answers with the family's whole table; the panel
   keeps up to `filter_rows` of them in memory, for the search's cache time, never on disk), so a click asks McMaster
   nothing. A new search or another family starts without picks. The agent narrows with
-  `catalog_search(filters=...)` instead and never gets the kept rows.
+  `catalog_search(filters=...)` instead and never gets the kept rows. For a family larger than the
+  catalog's result limit it gets sample filter values from the table, including columns with units in
+  the heading. A smaller requested limit reduces the reply. Filtering never infers or converts units.
 - **Agent**: `catalog_search` (with each vendor's search term, what it can do now, an API search's
   results, the user's local catalogs' hits and how to run each agentic catalog; `catalog=<id>` searches one
   catalog, running an agentic one), `catalogs`, `catalog_save`, `catalog_remove`, `place`, `import_step`, `import_part_step`, `component_frames`, `my_library`, `vendor_lookup`,
@@ -2279,7 +2286,9 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   text, opens the folder and removes one. **Built-in skills take precedence:** `skill_save` refuses a built-in's
   name; a folder with one (made by hand, or a built-in added later) is not loaded and Settings → Skills shows it in
   the warning colour with the reason; the prompts tell the agent that Gusset's skills win where the user's
-  disagree. `skills(name=None)` is a read tool (the dispatcher's too). The command line is near Windows' limit,
+  disagree. `skills(name=None)` is a read tool (the dispatcher's too). Skills accept the qualified names
+  shown in the list. Both `skills` and `read_part` accept a list of names for one round trip and return
+  results in order, keeping any errors beside the successful reads. The command line is near Windows' limit,
   so the CLI still gets one `--plugin-dir`: Gusset's plugin, or with user skills a folder of both plugins in
   Gusset's cache folder named by its contents' hash (`agent_plugin_dir`), so a running agent's copy never
   changes; agents started after an approval load the new skill. Without the app the tools write at once.

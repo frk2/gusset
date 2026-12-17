@@ -771,19 +771,50 @@ def _send_progress(project: Project, waiting: list[str]) -> None:
                      "items": items, "assembly": asm, "waiting": waiting})
 
 
-def drag_start(root: str, instance: str, grab: list[float]) -> dict[str, Any]:
-    """Start a Ctrl-drag of ``instance`` at ``grab`` (a world point on it) from the project's last solve (solved now
-    when there is none): its degrees of freedom left, or a DragError."""
-    from ..assembly.drag import Drag, DragError
-
+def _last_solve(root: str):
+    """A newly seeded task may have the builds but no solved assembly yet."""
     project = load_project(root)
     asm = _SOLVED.get(project.cache_key)
     if asm is None:
         _prepare(project)
         out = build_assembly(project, motion=False, known_only=True)
         if not out or not out.get("ok"):
-            raise DragError((out or {}).get("error") or "the project has no assembly")
-        asm = _SOLVED.get(project.cache_key)
+            raise ValueError((out or {}).get("error") or "the project has no assembly")
+        asm = _SOLVED[project.cache_key]
+    return asm
+
+
+def measure(root: str, queries: list[dict]) -> dict[str, Any]:
+    """Use the same dimensions as assembly.py, without adding any to the solved model."""
+    from ..assembly.annotations import measure_dimension, tolerances
+    from ..assembly.model import ref_from
+
+    asm = _last_solve(root)
+    state = asm.drag_state
+    tol = tolerances()
+    rows = []
+    for i, query in enumerate(queries, 1):
+        if "error" in query:
+            rows.append(query)
+            continue
+        try:
+            refs = [ref_from(r) for r in query["refs"]]
+            dim = asm.dimension_spec(f"measurement_{i}", *refs, kind=query["kind"])
+            result = measure_dimension(dim, state["sources"], asm, state["placements"], tol)
+            rows.append({k: result[k] for k in ("kind", "value", "unit", "note", "status", "error") if k in result})
+        except (ValueError, TypeError) as exc:
+            rows.append({"status": "error", "error": str(exc)})
+    return {"measurements": rows}
+
+
+def drag_start(root: str, instance: str, grab: list[float]) -> dict[str, Any]:
+    """Start a Ctrl-drag of ``instance`` at ``grab`` (a world point on it) from the project's last solve."""
+    from ..assembly.drag import Drag, DragError
+
+    try:
+        asm = _last_solve(root)
+    except ValueError as exc:
+        raise DragError(str(exc)) from exc
     _DRAG.clear()
     drag = Drag(asm, instance, grab)
     _DRAG["drag"] = drag

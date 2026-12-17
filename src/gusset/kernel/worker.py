@@ -86,7 +86,7 @@ def handle(request: dict) -> dict:
         from .runner import drop_overlay
 
         return drop_overlay(request["overlay"])
-    if op in ("drag_start", "drag_move", "drag_end"):
+    if op in ("measure", "drag_start", "drag_move", "drag_end"):
         from . import runner
 
         args = {k: v for k, v in request.items() if k not in {"op", "id", "log"}}

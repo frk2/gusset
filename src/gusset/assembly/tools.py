@@ -413,7 +413,8 @@ class AssemblyToolsMixin:
                              for f in asm["findings"]],
                 "format": ASSEMBLY_HINT}
 
-    def joint_frames(self, component: str) -> dict[str, Any]:
+    def joint_frames(self, component: str, face_indices: list[int] | None = None,
+                     compact: bool = False) -> dict[str, Any]:
         """Where joints can attach on a component: its named frames and its faces (cylinders,
         cones, spheres, and the larger planes) with each one's inferred frame."""
         from OCP.TopAbs import TopAbs_FACE
@@ -432,9 +433,14 @@ class AssemblyToolsMixin:
         shape = self._source_shape(source)
         m = indexed_map(shape, TopAbs_FACE)
         faces = []
-        for i in range(1, m.Extent() + 1):
+        indices = range(1, m.Extent() + 1) if face_indices is None else dict.fromkeys(face_indices)
+        for i in indices:
+            if not 1 <= i <= m.Extent():
+                raise self._error(f"{name} has no face {i} (it has {m.Extent()})")
             sig = signature(m.FindKey(i), "face")
             if sig["type"] not in ("cylinder", "cone", "sphere", "plane"):
+                if face_indices is not None:
+                    faces.append({"ref": f"{name}/face/{i}", **sig})
                 continue
             fr = face_frame(m.FindKey(i))
             entry = {"ref": f"{name}/face/{i}", "type": sig["type"], "center": sig["center"],
@@ -449,9 +455,18 @@ class AssemblyToolsMixin:
                    "origin": v["origin"], "z": v["z"], "source": v.get("source", ""),
                    **({"datum": True} if v.get("datum") else {})}
                   for k, v in sorted((item.get("frames") or {}).items())]
-        return {"component": name, "source": source, "frames": frames, "faces": others + planes,
+        shown = others + planes if face_indices is None else faces
+        out = {"component": name, "source": source, "frames": frames,
                 "note": "axis frames (cylinders) sit at the face's lowest point along +z by default; add @end or "
                         "@mid to the ref. Plane frames point out of the material."}
+        if compact:
+            out["face_columns"] = ["index", "type", "radius", "origin", "z", "area"]
+            out["faces"] = [[int(f["ref"].rsplit("/", 1)[1]), f["type"], f.get("radius"),
+                             f.get("frame", {}).get("origin"), f.get("frame", {}).get("z"), f.get("area")]
+                            for f in shown]
+        else:
+            out["faces"] = shown
+        return out
 
     def add_component(self, source: str, name: str | None = None, count: int = 1, ground: bool = False,
                       at: list[float] | None = None, rotate: list[float] | None = None) -> dict[str, Any]:
@@ -807,6 +822,27 @@ class AssemblyToolsMixin:
         }
 
     # -------------------------------------------------------- dimensions and constraints
+    def measure(self, queries: list[dict[str, Any]]) -> dict[str, Any]:
+        """Measure against the current solve. A bad ref only fails its own row."""
+        from ..service import ServiceError
+
+        if not queries:
+            raise ServiceError("measure needs at least one query with a and optionally b and kind")
+        with self._lock:
+            self._solved()
+            rows = []
+            for query in queries:
+                try:
+                    if "a" not in query or query.keys() - {"a", "b", "kind"}:
+                        raise ServiceError("expected a, optional b and optional kind")
+                    refs = [self._ref(query["a"], what="ref a")]
+                    if query.get("b") is not None:
+                        refs.append(self._ref(query["b"], what="ref b"))
+                    rows.append({"refs": refs, "kind": query.get("kind")})
+                except (ServiceError, TypeError, ValueError) as exc:
+                    rows.append({"status": "error", "error": str(exc)})
+            return self.kernel.measure(self.root, rows)
+
     def add_dimension(self, name: str, a: Any, b: Any = None, kind: str | None = None, value: float | None = None,
                       tol: float | None = None, at: Any = None, direct: bool = False) -> dict[str, Any]:
         """Add (or, under the name of an existing one, replace) a dimension in assembly.py: the distance or angle

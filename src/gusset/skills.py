@@ -324,12 +324,19 @@ def _prune(base: Path, keep: Path) -> None:
 
 # ------------------------------------------------------------------ the agent's tools (ProjectService)
 class SkillToolsMixin:
-    def skills(self, name: str | None = None) -> dict[str, Any]:
-        """Gusset's built-in skills and the user's (with what this task staged); with ``name``, one skill's text."""
-        from .service import ServiceError
+    def skills(self, name: str | list[str] | None = None) -> dict[str, Any]:
+        """List available skills or read the named skills, including what this task staged."""
+        from .service import ServiceError, read_many
 
+        if isinstance(name, list):
+            return read_many(name, self.skills)
         pending = staged(self.root) if getattr(self, "in_task", False) else {}
         if name:
+            # Accept the same qualified names that skills() advertises, without crossing namespaces.
+            prefix, sep, short = name.partition(":")
+            if sep and ((prefix == BUILTIN and short in builtins())
+                        or (prefix == PLUGIN and short not in builtins())):
+                name = short
             if name in pending:
                 p = pending[name]
                 if p is None:
@@ -345,7 +352,7 @@ class SkillToolsMixin:
             "user": [{"skill": s["skill"], "description": s["description"], "loaded": s["loaded"],
                       **({"why": s["why"]} if s.get("why") else {})} for s in user_skills()],
             "note": "user:* skills are the user's, in every project; Gusset's built-in gusset:* skills take "
-                    "precedence over them. skills(name) shows one's text."}
+                    "precedence over them. Pass one name or a list to skills(name) for the text."}
         if pending:
             out["staged"] = {n: ("remove" if e is None else "save") for n, e in pending.items()}
         return out

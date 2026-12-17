@@ -715,6 +715,13 @@ class Assembly:
         never part of what it measures."""
         self._check_name(name, "dimension")
         self._free(name, "dimension")
+        dim = self.dimension_spec(name, a, b, kind=kind, value=value, tol=tol, at=at)
+        self.dimensions[name] = dim
+        return dim
+
+    def dimension_spec(self, name: str, a: Any, b: Any = None, *, kind: str | None = None,
+                       value: float | None = None, tol: float | None = None, at=None) -> Dimension:
+        """Build and validate a dimension for measurement without registering it in the assembly."""
         refs = (a,) if b is None else (a, b)
         line = (b is None and isinstance(a, Ref) and a.kind == "reference" and a.at is None
                 and getattr(self.references.get(a.name or ""), "kind", None) == "line")
@@ -736,7 +743,6 @@ class Assembly:
         elif kind == "length" and not line:
             dim.error = f"dimension {name!r}: a length is of a reference line (reference(\"line_1\"))"
         dim.error = dim.error or _refs_error(f"dimension {name!r}", refs)
-        self.dimensions[name] = dim
         return dim
 
     def constrain(self, name: str, kind: str, a: Any, b: Any, *, about: Any = None,

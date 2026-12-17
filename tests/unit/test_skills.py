@@ -115,8 +115,16 @@ def test_task_stages_and_apply_writes(tmp_path):
     assert listed["staged"] == {"deburr": "save", "old-notes": "save"}
     assert {s["skill"] for s in listed["builtin"]} >= {"gusset:gusset-task"}
     assert sb.skills("deburr")["staged"] == "save"
+    assert sb.skills("user:deburr") == sb.skills("deburr")
+    assert sb.skills("gusset:gusset-task") == sb.skills("gusset-task")
+    batch = sb.skills(["user:deburr", "user:gusset-task", "gusset:gusset-task"])["results"]
+    assert batch[0] == sb.skills("deburr") and "no skill" in batch[1]["error"]
+    assert batch[2] == sb.skills("gusset-task")
     from gusset.service import ServiceError
 
+    for wrong in ("user:gusset-task", "gusset:deburr"):
+        with pytest.raises(ServiceError, match="no skill"):
+            sb.skills(wrong)
     with pytest.raises(ServiceError, match="built-in skill"):
         sb.skill_save("gusset-show-me", DESC, BODY)
     with pytest.raises(ServiceError, match="no skill"):

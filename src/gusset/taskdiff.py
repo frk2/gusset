@@ -129,9 +129,11 @@ def _joint_text(change: str, j: dict[str, Any], old: dict[str, Any] | None = Non
         bits.extend(_delta(k + suffix, left.get(k), right.get(k), UNITS.get(k, ""))
                     for k in left | right if left.get(k) != right.get(k))
     if old.get("join") != j.get("join"):
-        bits.append(f"held {j.get('join_label') or (j.get('join') or {}).get('kind', 'by nothing')}")
+        def hold(joint):
+            return joint.get("join_label") or (joint.get("join") or {}).get("kind", "unassigned")
+        bits.append(_delta("held", hold(old), hold(j)))
     if not bits:
-        bits.append("fastener seat changed")
+        bits.append(_delta("fastener seat", was["fasten"], now["fasten"]))
     return j["name"] + (": " if was == now else " changed: ") + ", ".join(bits)
 
 
@@ -294,10 +296,13 @@ def assembly_changes(before: dict[str, Any] | None, after: dict[str, Any] | None
     # a fastener added or removed with its own screw: one change
     screws = {(c["change"], (aj.get(c["name"]) or bj.get(c["name"]) or {}).get("fasten", {}).get("screw")): c
               for c in changes if c["kind"] == "fastener" and c["change"] in ("added", "removed")}
-    for name in [n for n in ai if n not in bi] + [n for n in bi if n not in ai]:
+    # A lock-down keeps the instance name. If the bought source already exists,
+    # no new component file will contribute its body to the review.
+    replaced = {n for n in ai.keys() & bi.keys() if ai[n]["source"] != bi[n]["source"]}
+    for name in [n for n in ai if n not in bi or n in replaced] + [n for n in bi if n not in ai]:
         added = name in ai
         e = ai[name] if added else bi[name]
-        if touched.get(e.get("source") or "") in ("added", "deleted"):
+        if touched.get(e.get("source") or "") in ("added", "deleted") or (name in replaced and touched.get(e["source"])):
             continue  # a new or deleted part: its own entry shows it, green or red
         b = body("added" if added else "removed", e)
         owner = screws.get(("added" if added else "removed", name))
@@ -326,7 +331,7 @@ def assembly_changes(before: dict[str, Any] | None, after: dict[str, Any] | None
         return None
 
     for name, e in ai.items():
-        if name not in bi:
+        if name not in bi or name in replaced:
             continue
         dist, angle = movement(bi[name].get("placement"), e.get("placement"))
         if dist < MOVE_MM and angle < MOVE_DEG:
@@ -461,10 +466,15 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
     word = {"added": "new", "deleted": "removed", "modified": "changed"}
     extra = []
     reasons = r.get("reasons", {})
+    details = r.get("details", {})
+
+    def describe(key, title):
+        return f"{title} · {details[key]}" if details.get(key) else title
     for e in r.get("parts", []):
         diff = e.get("diff") or {}
         if not (diff.get("before") or diff.get("after")):
-            extra.append((e.get("reason"), word[e["status"]], e["name"]))
+            what = e.get("what") or " · ".join(c["what"] for c in e.get("changes", []) if c.get("what"))
+            extra.append((e.get("reason"), word[e["status"]], f"{e['name']} · {what or 'No build available'}"))
             continue
         view = diff_view(task_dir, e)
         vs = versions.get(e["name"])
@@ -490,14 +500,11 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
             hide.add(n)
         parts.append({"name": e["name"], "status": e["status"], "label": label, "kind": e.get("kind", "part")})
         groups += [dict(g, part=e["name"]) for g in view["groups"]]
-    join_groups = r.get("join_groups") or []
-    joined = {n: group for group in join_groups for n in group["parts"]}
     assembly = r.get("assembly") or {}
     notes = [n for n in assembly.get("notes") or [] if n.get("n") and n.get("what")]
     note_text = {n["n"]: n["what"] for n in notes}
     assembly_pins: dict[str | int, dict[str, Any]] = {}
     targets: dict[str | int, set[str | None]] = {}
-    covered = set()
     for c in assembly.get("changes") or []:
         for b in c.get("bodies", []):
             path = _rel(task_dir, b.get("file"))
@@ -507,7 +514,7 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
                       "brep_hash": b.get("brep_hash"), "box": b.get("box"),
                       "provenance": b.get("provenance") or {}, "pins": [], "label": None}
             if b["kind"] == "added":
-                bodies.append(dict(common, after=path, added=path, placement=b.get("placement")))
+                bodies.append(dict(common, after=path, added=path, reason=c.get("reason"), placement=b.get("placement")))
             elif b["kind"] == "removed":
                 bodies.append(dict(common, before=path, removed=path, placement=b.get("placement")))
             else:  # moved: where it is now, and where it was (Before; in the overlay see-through red when far)
@@ -528,20 +535,11 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
         point = part_anchors.get(instance) if c["kind"] == "fastener" else None
         point = point or c.get("point")
         if not point:
-            extra.append((c.get("reason"), c["change"], c["text"]))
+            extra.append((c.get("reason"), c["change"], c.get("detail") or c["text"]))
         if point and (pin != "?" or not new_only or c.get("reason")):
             side = "before" if c["change"] == "removed" else "after"
             source = ((scene.get(side) or {}).get(instance) or {}).get("source")
-            # A shared note may describe multiple jobs. Keep each placement with its moving instance,
-            # even when the stationary side belongs to another group.
-            mover = instance
-            if c["kind"] == "joint":
-                mover = c.get("placed")
-            elif c["kind"] == "constraint":
-                mover = next((n for n in c["instances"] if n in joined and
-                              joined[n]["mates"].get(n) in c["instances"]), None)
-            group = joined.get(mover) if side == "after" else None
-            key = "join:" + group["parts"][0] if group else c["id"] if pin == "?" else pin
+            key = c["id"] if pin == "?" else pin
             if c.get("reason"):
                 key = (key, c["reason"])
             targets.setdefault(key, set()).add(source)
@@ -555,15 +553,12 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
             p.setdefault("members", []).append(c)
             p["reason"] = p.get("reason") or c.get("reason")
             p["why"] = next((n.get("why") for n in notes if n["n"] == pin), None)
-            if group:
-                covered.add(str(pin))
-                p["join_group"] = group
         groups.append({"id": c["id"], "pin": pin, "text": c["text"], "part": "assembly", "kind": c["change"]})
     for key, sources in targets.items():
         if len(sources) == 1 and None not in sources:
             assembly_pins[key]["part"] = next(iter(sources))
     # notes no change took (an instance added with its new part, say): listed too, framed on the instances they name
-    numbered = covered | {str(p["label"]) for p in assembly_pins.values()}
+    numbered = {str(p["label"]) for p in assembly_pins.values()}
     numbered |= {str(c.get("n")) for e in r.get("parts", []) for c in e.get("changes", []) if c.get("n")}
     numbered |= {str(n) for e in r.get("parts", []) for n in e.get("explained_by") or []}
     names = set(scene.get("after") or {}) | set(scene.get("before") or {})
@@ -583,15 +578,28 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
     for f in r.get("files", []):
         path = f["path"]
         if path in r.get("other", []) or (path == "assembly.py" and not assembly.get("changes") and not (placements & hide)):
-            extra.append((reasons.get(path), word[f["status"]], path))
+            extra.append((reasons.get(path), word[f["status"]], describe(path, path)))
     for maker in r.get("makers", []):
-        extra.append((reasons.get("maker:" + maker["id"]), "added", maker["name"]))
+        key = "maker:" + maker["id"]
+        extra.append((reasons.get(key), "added", describe(key, maker["name"])))
     for skill in r.get("skills", []):
         kind = {"add": "added", "remove": "removed"}.get(skill["action"], "changed")
-        extra.append((reasons.get("skill:" + skill["name"]), kind, skill["skill"]))
+        key = "skill:" + skill["name"]
+        extra.append((reasons.get(key), kind, describe(key, skill["skill"])))
+    # Fold a replaced mock into the bought instance. Keep the old shape and pose for
+    # Before, but never let its removal claim the new part's slot or tint.
+    removed = {b["instance"]: b for b in bodies if b.get("instance") and b.get("status") == "deleted"}
+    for b in bodies:
+        old = removed.get(b.get("instance"))
+        if old and b.get("after") and old["part"] != b["part"]:
+            b.update(before=old.get("before"), before_placement=old.get("placement"),
+                     replaces=old["part"], status="added", removed=None, added=None, additions_only=False)
+            old["replaced"] = True
+            b["pins"] = [dict(p, side="added", kind="added") for p in b.get("pins", [])]
+    bodies = [b for b in bodies if not b.get("replaced")]
     title = f"{task['id']} rev {r['rev']}"
     return {"task": task["id"], "rev": r["rev"], "title": title, "scope": "task", "bodies": bodies,
-            "extra": extra, "summary": r.get("summary"), "additions_only": new_only, "join_groups": join_groups,
+            "extra": extra, "summary": r.get("summary"), "additions_only": new_only,
             "welds": weld_paths(task_dir, r.get("welds")),
             "pins": list(assembly_pins.values()), "notes": loose,
             "hide": sorted(hide), "hide_sources": sorted(hide_sources), "groups": groups, "parts": parts}
@@ -633,8 +641,7 @@ def _label_key(label: str) -> tuple[int, float]:
 
 
 def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
-    """One row per purpose with independently focusable children. Older diffs fall back to join
-    groups and note numbers. Each row has ``key`` (the label, or ``?<n>``), ``label``, ``text`` (the note), ``kind`` (added, removed,
+    """One row per purpose with independently focusable children. Older diffs fall back to note numbers. Each row has ``key`` (the label, or ``?<n>``), ``label``, ``text`` (the note), ``kind`` (added, removed,
     changed, or unexplained), ``targets`` [{``body``: index into the spec's bodies, or None for world points;
     ``points``; ``boxes`` [[lo, hi]] in the body's own coordinates}], ``subjects`` (the instances it added, removed
     or moved: the viewer tints them) and ``instances`` (every instance it involves: the viewer frames the small
@@ -642,30 +649,20 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
     bodies = spec["bodies"] if "bodies" in spec else [spec]
     items: dict[str, dict[str, Any]] = {}
 
-    steps = spec.get("join_groups", [])
-    joined = {n: g for g in steps for n in g["parts"]}
-
     purposes = {}
 
-    def item(label: str, text: str, group: dict | None = None, reason: str = "") -> dict[str, Any]:
+    def item(label: str, text: str, reason: str = "") -> dict[str, Any]:
         key = label if label != "?" else f"?{sum(k.startswith('?') for k in items) + 1}"
         if label == "?" and text:  # equal unexplained changes on several instances of one part: one row
             same = next((k for k, it in items.items() if k.startswith("?") and it["text"] == text), None)
             key = same or key
-        if group:
-            key = "join:" + group["parts"][0]
         if reason:
             if key in items and items[key].get("reason") != reason:
                 key = f"{key}:{len(items)}"
             key = purposes.setdefault(reason, key)
         it = items.setdefault(key, {"key": key, "label": label, "text": "", "kinds": [], "targets": [],
                                     "subjects": [], "instances": [], "bodies": [], "children": [],
-                                    "reason": reason or (group or {}).get("intent")})
-        if group:
-            it["intent"] = group["intent"]
-            it["subjects"] += [n for n in group["parts"] if n not in it["subjects"]]
-            it["text"] = f"{group['intent']} · {group['contents']}"
-            return it
+                                    "reason": reason})
         text = " ".join((text or "").split())
         if len(text) > len(it["text"]):  # the fullest wording of the note (the assembly's, over "New <part>")
             it["text"] = text
@@ -680,10 +677,17 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
                  "box": body.get("box")}
         # A newly created screw and its fastener describe the same purchase. Keep the more
         # specific placement text and the part's saved body, with one click target.
+        if body.get("replaces") and kind == "changed":
+            # A remapped joint belongs to the new instance. Keep the seat delta on its Added row.
+            for other in it["children"]:
+                if other["kind"] == "added" and other["bodies"] == child["bodies"]:
+                    other["text"] += " · " + text
+                    return
         if kind in ("added", "removed") and indices:
             for other in it["children"]:
                 if other["kind"] == kind and other["bodies"] == child["bodies"]:
-                    other["text"] = text
+                    if not body.get("replaces"):
+                        other["text"] = text
                     return
         if child not in it["children"]:
             it["children"].append(child)
@@ -691,14 +695,12 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
     for i, b in enumerate(bodies):
         pins = b.get("pins") or []
         if not pins and b.get("status"):
-            pins = [{"label": "?", "text": b["part"], "point": None, "kind": "changed"}]
+            kind = {"added": "added", "deleted": "removed"}.get(b["status"], "changed")
+            pins = [{"label": "?", "text": b["part"], "point": None, "kind": kind}]
         for pin in pins:
-            # A replacement has two bodies under the same instance. Its removed mock belongs
-            # to the very same row as the new component, including when neither has a note.
-            group = joined.get(b.get("instance")) if b.get("additions_only") or not b.get("after") else None
             label = str(pin["label"])
             reason = pin.get("reason") or b.get("reason") or (b.get("why") or {}).get(label)
-            it = item(label, pin.get("text", ""), group, reason)
+            it = item(label, pin.get("text", ""), reason)
             it["kinds"].append("added" if b.get("additions_only") else change_kind(pin.get("kind") or pin.get("side")))
             it["targets"].append({"body": i, "points": pin.get("points") or [pin["point"]],
                                   "boxes": pin.get("boxes") or []})
@@ -707,8 +709,12 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
                 title = name if name == b["part"] else f"{name} ({b['part']})"
                 kind = {"added": "added", "deleted": "removed"}.get(b["status"], "changed")
                 fields = list(b.get("measurements", []))
+                if b.get("replaces"):
+                    fields = [f"replaces {b['replaces']}"]
                 if kind == "changed" and pin.get("detail"):
                     fields.append(pin["detail"])
+                if kind == "changed" and not fields:
+                    fields.append(b.get("what") or "No dimensions or edit description recorded")
                 target = it["targets"][-1]
                 if b.get("box") and not target["boxes"]:
                     target["boxes"] = [b["box"]]
@@ -719,7 +725,7 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
             if b.get("additions_only") and b.get("instance") and b["instance"] not in it["subjects"]:
                 it["subjects"].append(b["instance"])
     for pin in spec.get("pins") or [] if "bodies" in spec else []:
-        it = item(str(pin["label"]), pin.get("text", ""), pin.get("join_group"),
+        it = item(str(pin["label"]), pin.get("text", ""),
                   pin.get("reason") or pin.get("why"))
         for c in pin.get("members", []):
             name = c.get("screw") or c.get("subject") or c.get("placed")
@@ -743,16 +749,13 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
                        subjects=[part] if part else [], instances=[] if part else c["instances"])
         it["kinds"] += pin.get("kinds") or [change_kind(pin.get("side"))]
         it["targets"].append({"body": None, "points": pin.get("points") or [pin["point"]], "boxes": []})
-        if not pin.get("join_group"):
-            for key in ("subjects", "instances"):
-                it[key] += [n for n in pin.get(key) or [] if n not in it[key]]
+        for key in ("subjects", "instances"):
+            it[key] += [n for n in pin.get(key) or [] if n not in it[key]]
     for note in spec.get("notes") or []:
-        group = next((joined[n] for n in note.get("subjects", []) if n in joined), None)
-        it = item(str(note["label"]), note.get("text", ""), group, note.get("reason"))
+        it = item(str(note["label"]), note.get("text", ""), note.get("reason"))
         it["kinds"].append(note.get("kind", "changed"))
-        if not group:
-            for key in ("subjects", "instances"):
-                it[key] += [n for n in note.get(key) or [] if n not in it[key]]
+        for key in ("subjects", "instances"):
+            it[key] += [n for n in note.get(key) or [] if n not in it[key]]
     for reason, kind, text in spec.get("extra", []):
         kind = "added" if kind == "new" else change_kind(kind)
         it = item("?", text, reason=reason)
@@ -772,22 +775,6 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
         if it["children"] and not it["reason"]:
             it["reason"] = spec.get("summary") or "No purpose recorded for this earlier change."
         out.append(it)
-    # Live numbers are automatic. Order those rows by assembly step, even when a new source's
-    # name sorts earlier or two steps use copies of the same component. Preserve authored note numbers.
-    if steps and spec.get("rev") == 0:
-        order = {"join:" + g["parts"][0]: i for i, g in enumerate(steps)}
-        ordered = iter(sorted((it for it in out if it["key"] in order), key=lambda it: order[it["key"]]))
-        out = [next(ordered) if it["key"] in order else it for it in out]
-        for index, it in enumerate(out, 1):
-            it["label"] = str(index)
-    elif steps:
-        used = {it["label"] for it in out if not it["key"].startswith("join:")}
-        last = max((int(it["label"]) for it in out if it["label"].isdigit()), default=0)
-        for it in out:
-            if it["key"].startswith("join:") and it["label"] in used:
-                last += 1
-                it["label"] = str(last)
-            used.add(it["label"])
     if purposes:
         for n, it in enumerate(out, 1):
             it["label"] = str(n)

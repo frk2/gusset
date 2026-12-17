@@ -18,15 +18,15 @@ Every agent conversation in Gusset can show the user its work in the viewport.
 
 `show_me(title, views)` gives your conversation a title and your **Show me's**, and a new call replaces them. The
 user opens a task's Diff with **Diff** on its conversation's review bar, the main agent's Show me's with **Show ›**
-on the "Show me's updated" card in your conversation; neither opens by itself. Approve or Reject releases a task's;
+on the "Show me's updated" card in your conversation; a task’s Diff also opens on its first staged edit. Approve or Reject releases a task's;
 the main agent's go when it writes others or the user starts a new chat.
 
 ## Show me's
 
-Give the design reason when staging each change. Repeat it across the whole group.
+Give what changed and the design reason on each staging call. Repeat the reason for one purpose.
 A view is optional for a task that only needs its reason and measured changes. Use it to illustrate
-something extra, such as a clearance. Use one view per assembly group. Give its shared intent as the label and list the members in `parts`.
-A task view naming one member also frames the rest of its group. Keep unrelated jobs in separate views.
+something extra, such as a clearance. List the parts to frame explicitly in `parts`. To attach the explanation to a Diff row,
+use the exact reason as its label. Keep unrelated jobs in separate views.
 
 A Show me is a point of interest that explains one thing. Each one is a blue **Show me** pill in your conversation
 and in the list beside the viewport. A click flies the camera in to it as to one change of a diff (close, iso to a

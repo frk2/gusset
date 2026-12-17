@@ -91,7 +91,9 @@ def test_a_changed_part_draws_itself_and_a_new_part_is_its_own_entry():
     spin = next(c for c in changes if c["name"] == "spin")
     assert [b["instance"] for b in spin["bodies"]] == ["shaft"]  # the knob's own entry draws it
     assert not any(c["name"] == "washer" for c in changes)  # the new part's entry shows it, all green
-    assert assembly_changes(BEFORE, {"ok": False}) == [] and assembly_changes(None, AFTER) == []
+    assert assembly_changes(BEFORE, {"ok": False}) == []
+    first = assembly_changes(None, AFTER)
+    assert first and {c["change"] for c in first} == {"added"}
 
 
 def test_numbers_follow_the_parts_notes_and_names_pick_the_note():
@@ -198,7 +200,7 @@ def test_a_changed_join_is_a_joint_change():
     b = asm([inst("plate", kind="part"), inst("block", kind="part")], [after])
     changes = assembly_changes(a, b)
     assert [(c["kind"], c["change"], c["text"]) for c in changes] == [
-        ("joint", "changed", "seat changed: held fastened by screw_1")]
+        ("joint", "changed", "seat changed: held unassigned → fastened by screw_1")]
 
 
 def test_a_screw_removed_with_its_fastener_does_not_change_its_joint():
@@ -256,3 +258,39 @@ def test_change_items_list_every_note_once_in_order_with_its_kind_and_targets(tm
         {"label": "1", "point": [0, 0, 0], "text": "Hole Ø3.4 → Ø5.1", "kind": "changed"},
         {"label": "1", "point": [9, 0, 0], "text": "Hole Ø3.4 → Ø5.1", "kind": "changed"}]})
     assert [(it["label"], it["kind"], len(it["targets"])) for it in one] == [("1", "changed", 2)]
+
+
+def test_an_existing_source_replaces_a_mock_in_the_same_slot(tmp_path):
+    before = {"ok": True, "instances": [inst("roller", "placeholder", at(1))]}
+    after = {"ok": True, "instances": [inst("roller", "wheel", at(2))]}
+    changes = assembly_changes(before, after, touched={"placeholder": "deleted"})
+    added, = changes
+    assert (added["kind"], added["change"]) == ("component", "added")
+    added["bodies"][0]["file"] = "wheel.brep"
+    added.update(pin=2, reason="Support the carriage")
+    rev = {"rev": 1, "parts": [{"name": "placeholder", "status": "deleted", "diff": {"before": "old.brep"}}],
+           "scene": {"before": {"roller": before["instances"][0]}, "after": {"roller": after["instances"][0]}},
+           "assembly": {"changes": changes}}
+    spec = task_spec(tmp_path, {"id": "T-1", "revisions": [rev]})
+    body, = spec["bodies"]
+    assert body["before_placement"] == at(1) and body["placement"] == at(2)
+    assert body["replaces"] == "placeholder"
+    assert all(pin["point"] is not None for pin in body["pins"])  # offscreen renders need real anchors
+    children = [c for row in change_items(spec) for c in row["children"]]
+    assert [c["kind"] for c in children] == ["added"]
+    assert "wheel" in children[0]["text"]
+
+
+def test_non_geometric_edit_uses_staged_detail_or_saved_note(tmp_path):
+    entry = {"name": "pad", "status": "modified", "reason": "Control the fit",
+             "before": {"size": [2, 3, 4]}, "after": {"size": [2, 3, 4]},
+             "diff": {"before": "old.brep", "after": "new.brep", "groups": []}}
+    task = {"id": "T-1", "revisions": [{"rev": 1, "parts": [entry]}]}
+    entry["changes"] = [{"n": 1, "what": "Edge tolerance ±0.2 → ±0.1 mm"}]
+    for key in ("changes", "what"):
+        row, = change_items(task_spec(tmp_path, task))
+        child, = row["children"]
+        assert child["kind"] == "changed"
+        assert "Edge tolerance ±0.2 → ±0.1 mm" in child["text"]
+        if key == "changes":
+            entry["what"] = entry.pop("changes")[0]["what"]

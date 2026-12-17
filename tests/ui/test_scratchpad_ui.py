@@ -55,9 +55,9 @@ def test_a_task_scratchpad_is_its_staged_diff_with_show_mes(qtbot, scratch_task,
     pads = w.controller.scratchpads
     assert pads.get("T-1")["title"] == "Cable hole for an M8 gland"
     assert "sm.hole(8.5, at=(0, 18)" in (demo_project / "parts" / "bracket.py").read_text(encoding="utf-8")
-    # the card in T-1's conversation, the review bar's Diff and the reply's Show me pills; nothing opens by itself
+    # the card in T-1's conversation, the review bar's Diff and the reply's Show me pills; Diff opened as the agent staged
     w.agent.show_conversation("T-1")
-    assert w.scratch is None
+    assert w.scratch is not None
     assert not hasattr(w.agent, "scratch_button")  # no ▣ Show scratchpad in the header: the review bar's Diff is it
     html = w.agent.transcript.toHtml()
     assert "Diff updated" in w.agent.transcript.toPlainText() and "Show diff ›" in w.agent.transcript.toPlainText()
@@ -66,12 +66,11 @@ def test_a_task_scratchpad_is_its_staged_diff_with_show_mes(qtbot, scratch_task,
     assert "Ø10.5 mm" in w.agent.transcript.toPlainText()  # the agent quotes Gusset's measurement
     bar = w.agent.review_bar_buttons
     qtbot.waitUntil(lambda: bar["reject"].isVisible(), timeout=10000)
-    assert [b.text() for b in bar.values() if b.isVisible()] == ["Approve", "Reject", "Diff"]
-    assert not bar["taskdiff"].isChecked()
+    assert [b.text() for b in bar.values() if b.isVisible()] == ["Approve", "Reject", "Hide diff"]
+    assert bar["taskdiff"].isChecked()
 
     # Diff: the staged change as a diff, its numbered change and the agent's Show me's in the list; the button reads
     # Hide diff and a second click hides it, as Esc does
-    qtbot.mouseClick(bar["taskdiff"], Qt.MouseButton.LeftButton)
     qtbot.waitUntil(lambda: w.scratch is not None and w.diff is not None and w.diff_list.isVisible(), timeout=60000)
     assert w.diff.get("scratch") and w.diff_bar.tag.isVisible() and w.diff_bar.tag.text() == "Diff"
     assert w.diff_bar.exit.text() == "Hide diff ✕"

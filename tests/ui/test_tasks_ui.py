@@ -59,7 +59,7 @@ def test_request_becomes_a_task_reviewed_marked_up_and_applied(qtbot, demo_proje
     qtbot.waitUntil(lambda: "approve" in review_buttons(w.agent), timeout=5000)
     # Approve, Reject and Diff are on the review bar pinned over the conversation; the card has no buttons and there
     # is no Preview (the banner has no toggle either)
-    assert [b.text() for b in review_buttons(w.agent.review_bar).values()] == ["Approve", "Reject", "Diff"]
+    assert [b.text() for b in review_buttons(w.agent.review_bar).values()] == ["Approve", "Reject", "Hide diff"]
     assert not review_buttons(w.agent.transcript)
     assert not hasattr(w, "task_preview_button")
     assert "Proposed · rev 1" in w.agent.review_status.text()

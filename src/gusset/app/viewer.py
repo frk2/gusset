@@ -458,16 +458,9 @@ class ViewerCore:
         self.drag_marks: list[AIS_Shape] = []  # a Ctrl-drag: the ghost where it started, the band (``set_drag``)
         self.drag_ghost: AIS_Shape | None = None
         self.diff_callouts = DiffCallouts(self.viewer.StructureManager())
-        from .incoming import GuideOverlay
-
-        # the guided assembly (app/incoming.py): where it draws a body instead of its placement while it shows the
-        # part joining (only drawn, never written; None: not shown yet, its turn has not come), the placements those
-        # bodies have, the bubble and the ticker, and the changes' pulses
-        self.drawn_at: dict[str, Any] = {}
-        self.placed_trsf: dict[str, Any] = {}
-        self.guide_overlay = GuideOverlay(self.viewer.StructureManager())
+        self.stage_hidden: set[str] = set()
         self.pulses: list[tuple[str, AIS_Shape]] = []
-        self.target_marks: list[AIS_Shape] = []  # where a joining part goes (app/incoming.py)
+        self.target_marks: list[AIS_Shape] = []  # where a joining part goes (app/staged.py)
         self.guide_faded: dict[str, float] = {}  # the bodies in a fly-in's way, see-through (app/flyin.py)
         self._diff_base: dict[str, float] = {}  # in a diff, how see-through it drew them before
         self._diff_way: str | None = None  # in a diff, the change shown alone whose way they are in
@@ -569,7 +562,6 @@ class ViewerCore:
         self.items, self.ais, self.overlays, self.glyphs = {}, {}, [], {}
         self.clear_pulse(redraw=False)
         arrange(items)
-        items = self._drawn_items(items)
         for item in items:
             ais = kept.get(item.name)
             if ais is not None:
@@ -604,7 +596,7 @@ class ViewerCore:
             self.defer_selection(self.ensure_selection)
         self._draw_glyphs()
         self._draw_cosmetics()
-        self._hide_waiting()
+        self.mask_stage()
         if self.guide_faded:  # a build landed while a part joins: what is in its way stays see-through
             self.set_see_through(self.guide_faded, redraw=False)
         self.annotations.items = dict(self.items)
@@ -619,89 +611,29 @@ class ViewerCore:
             self.fit(redraw=False)
         self.redraw()
 
-    # --------------------------------------------------------- guided assembly
-    def set_drawn(self, drawn: dict[str, Any]) -> None:
-        """Where the guided assembly (app/incoming.py) draws bodies instead of their placements, from the next
-        ``set_items`` on: name -> a gp_Trsf, or None for a body whose turn has not come (not shown)."""
-        self.drawn_at = dict(drawn)
+    def stage_body(self, item, kind):
+        """An unpickable copy. The scene and its diff can refresh while this body moves."""
+        ais = AIS_Shape(item.shape)
+        self._paint(ais, kind)
+        ais.SetLocalTransformation(item.trsf())
+        self.context.Display(ais, AIS_DisplayMode.AIS_Shaded.value, -1, False)
+        return ais
 
-    def _drawn_items(self, items: list[SceneItem]) -> list[SceneItem]:
-        """The items ``drawn_at`` moves, in copies (the scene's own keep their placement); the others as they are."""
-        from dataclasses import replace
-
-        self.placed_trsf = {}
-        if not self.drawn_at or self.diff_spec is not None:
-            return items
-        out = []
-        for item in items:
-            if item.name in self.drawn_at and not item.flat:
-                self.placed_trsf[item.name] = item.trsf()
-                t = self.drawn_at[item.name]
-                if t is not None:
-                    if item.placement is not None:
-                        item = replace(item, placement=t)
-                    else:  # a loose part only moves
-                        v = t.TranslationPart()
-                        item = replace(item, offset=(v.X(), v.Y(), v.Z()))
-            out.append(item)
-        return out
-
-    def _hide_waiting(self) -> None:
-        for name, t in self.drawn_at.items():
-            if t is None and name in self.ais:
+    def mask_stage(self) -> None:
+        """A rebuild or diff refresh must not expose parts before their turn."""
+        if not self.stage_hidden:
+            return
+        for name in self.stage_hidden:
+            if name in self.ais:
                 self.context.Erase(self.ais[name], False)
+        for ais in self.diff_ais:
+            if self.diff_owner.get(id(ais)) in self.stage_hidden:
+                self.context.Erase(ais, False)
         for name, ais in self.thread_ais:
-            if name in self.drawn_at and self.drawn_at[name] is None:
+            if name in self.stage_hidden:
                 self.context.Erase(ais, False)
 
-    def reveal(self, name: str, trsf, redraw: bool = False) -> None:
-        """Show a body whose turn came, drawn at ``trsf`` (``drawn_at``)."""
-        from OCP.TopLoc import TopLoc_Location
-
-        self.drawn_at[name] = trsf
-        ais = self.ais.get(name)
-        if ais is None:
-            return
-        if not self.context.IsDisplayed(ais):
-            self._display_body(ais)
-            if self.defer_selection is None:
-                self.apply_filters()
-            else:
-                self._selection_due = True
-                self.defer_selection(self.ensure_selection)
-        self.context.SetLocation(ais, TopLoc_Location(trsf))
-        for n, thread in self.thread_ais:
-            if n == name:
-                if not self.context.IsDisplayed(thread):
-                    self.context.Display(thread, 0, -1, False)
-                    self.context.Deactivate(thread)
-                self.context.SetLocation(thread, TopLoc_Location(trsf))
-        if redraw:
-            self.redraw()
-
-    def release(self, name: str, redraw: bool = False) -> None:
-        """Draw a body at its own placement again (the guided assembly is done with it)."""
-        self.drawn_at.pop(name, None)
-        trsf = self.placed_trsf.pop(name, None)
-        item = self.items.get(name)
-        if item is not None and trsf is not None:
-            from dataclasses import replace
-
-            if item.placement is not None:
-                item = replace(item, placement=trsf)
-            else:
-                v = trsf.TranslationPart()
-                item = replace(item, offset=(v.X(), v.Y(), v.Z()))
-            self.items[name] = item
-            self.annotations.items = dict(self.items)
-            self.move_bodies({name: trsf}, redraw=False)
-        if redraw:
-            self.redraw()
-
     def placed(self, name: str):
-        """A body's own placement (what the assembly says), also while ``drawn_at`` draws it elsewhere."""
-        if name in self.placed_trsf:
-            return self.placed_trsf[name]
         item = self.items.get(name)
         return item.trsf() if item is not None else None
 
@@ -732,8 +664,6 @@ class ViewerCore:
             item = self.items.get(name)
             if item is None or name in skip:
                 continue
-            if names is None and self.drawn_at.get(name, 1) is None:
-                continue  # not shown
             trsf = (at or {}).get(name) or self.placed(name)
             BRepBndLib.Add_s(item.shape.Moved(TopLoc_Location(trsf)), box)
         if box.IsVoid():
@@ -763,52 +693,6 @@ class ViewerCore:
         self.view.ZFitAll()
         out = self.camera()
         self.view.Camera().Copy(save)
-        return out
-
-    def clear_of_bubble(self, camera, box):
-        """``camera`` panned, the least it takes, so ``box`` (lo, hi: the part a turn shows) is not under the guided
-        assembly's bubble in the view's lower left (app/incoming.py): right or up, whichever keeps it in the view;
-        the camera itself when it is clear already or no bubble shows."""
-        from OCP.gp import gp_Pnt, gp_Vec
-        from OCP.Graphic3d import Graphic3d_Camera
-
-        width, height = self.window.Size()
-        if width < 1 or height < 1 or box is None:
-            return camera
-        cam = Graphic3d_Camera()
-        cam.Copy(camera)
-        cam.SetAspect(width / height)
-        bubble = self.guide_overlay.layout(cam, width, height, self.scale)
-        if bubble is None:
-            return camera
-
-        def screen(p) -> tuple[float, float]:
-            q = cam.Project(gp_Pnt(*p))
-            return (q.X() + 1) * width / 2, (1 - q.Y()) * height / 2
-
-        lo, hi = box
-        pts = [screen((x, y, z)) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
-        x0, y0 = min(p[0] for p in pts), min(p[1] for p in pts)
-        x1, y1 = max(p[0] for p in pts), max(p[1] for p in pts)
-        gap = 16 * self.scale
-        right, up = bubble["x"] + bubble["w"] - x0 + gap, y1 - bubble["y"] + gap
-        if right <= 0 or up <= 0:
-            return camera  # clear of it already
-        fits = [(d, k) for d, k in ((right, "right"), (up, "up"))
-                if (x1 + d <= width - gap if k == "right" else y0 - d >= gap)]
-        d, way = min(fits or [(right, "right"), (up, "up")])
-        # the world per pixel, along the screen's right and up
-        c = cam.Center()
-        up_dir = cam.Up()
-        side = cam.Direction().Crossed(up_dir)
-        one = screen((c.X() + side.X(), c.Y() + side.Y(), c.Z() + side.Z()))[0] - screen((c.X(), c.Y(), c.Z()))[0]
-        if abs(one) < 1e-9:
-            return camera
-        along = side if way == "right" else up_dir
-        shift = gp_Vec(along.X(), along.Y(), along.Z()).Multiplied(-d / abs(one))
-        out = Graphic3d_Camera()
-        out.Copy(camera)  # moved left (or down) by the distance: what it sees goes right (or up)
-        out.SetEyeAndCenter(out.Eye().Translated(shift), out.Center().Translated(shift))
         return out
 
     def centred_on(self, camera, point, box, share: float, margin: float = 0.08):
@@ -841,28 +725,6 @@ class ViewerCore:
         out.SetEyeAndCenter(gp_Pnt(*(p[i] - dv[i] * distance for i in range(3))), gp_Pnt(*p))
         out.SetScale(scale)
         return out
-
-    def guide_frame(self, camera, trsfs: dict[str, Any]) -> None:
-        """One frame of the guided assembly: the camera (None: as it is) and the moving bodies, one redraw."""
-        if camera is not None:
-            self.view.Camera().Copy(camera)
-            self.view.ZFitAll()
-        for name, trsf in trsfs.items():
-            self.drawn_at[name] = trsf
-        self.move_bodies(trsfs, redraw=False)
-        self.redraw()
-
-    def set_bubble(self, bubble: dict[str, Any] | None, redraw: bool = True) -> None:
-        """The part's bubble (app/incoming.py ``GuideOverlay``), or None."""
-        self.guide_overlay.set_bubble(bubble)
-        if redraw:
-            self.redraw()
-
-    def set_ticker(self, lines: list[str], redraw: bool = True) -> None:
-        """The agent's last changes, newest last, in the viewport's top-left corner (app/incoming.py)."""
-        self.guide_overlay.set_ticker(lines)
-        if redraw:
-            self.redraw()
 
     def move_bodies(self, trsfs: dict[str, Any], redraw: bool = True) -> None:
         """Draw bodies at other placements for a frame of an animation, with their threads and pulses; their items
@@ -929,7 +791,7 @@ class ViewerCore:
         return m.FindKey(index), self.placed(item.name)
 
     def target_box(self, ref: dict[str, Any] | None, origin: list[float] | None, size: float):
-        """The world box of where a part joins (app/incoming.py): the joint's origin (where its frame lands), and its
+        """The world box of where a part joins (app/staged.py): the joint's origin (where its frame lands), and its
         target face or edge when the part lands on it and it is not much bigger than the part (a plate's whole top, or
         a face an offset holds it away from, would undo the zoom); None when neither is known."""
         from OCP.Bnd import Bnd_Box
@@ -958,7 +820,7 @@ class ViewerCore:
 
     def show_target(self, ref: dict[str, Any] | None, origin: list[float] | None, axis: list[float] | None,
                     own, final, *, append: bool = False) -> None:
-        """Mark where a joining part goes (app/incoming.py): its target face or edge in the accent colour, and a ring
+        """Mark where a joining part goes (app/staged.py): its target face or edge in the accent colour, and a ring
         at the joint's origin across its axis, the part's width. ``own``: the part's world box at ``final``."""
         from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
         from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt
@@ -1014,7 +876,7 @@ class ViewerCore:
 
     def occluders(self, camera, points, skip: Any = ()) -> list[str]:
         """The shown bodies but ``skip`` in the way of any of ``points`` (world) seen from ``camera``: a line of
-        sight from a point to the eye passes through them (app/incoming.py makes them see-through while a part joins).
+        sight from a point to the eye passes through them (app/staged.py makes them see-through while a part joins).
         Each body's box first, then its faces."""
         from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
         from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
@@ -1120,16 +982,6 @@ class ViewerCore:
                                              False)
         if redraw and faded:
             self.redraw()
-
-    def _project_incoming(self, width: int, height: int, scale: float) -> None:
-        overlay = self.guide_overlay
-        if width < 1 or height < 1 or (not overlay.active and overlay.structure is None):
-            return
-        camera = self.view.Camera()
-        if abs(camera.Aspect() - width / height) > 1e-6:
-            camera = self.camera()
-            camera.SetAspect(width / height)
-        overlay.update(camera, width, height, scale, hide_bubble=self.diff_spec is not None)
 
     # ------------------------------------------------------------------ diff
     def set_diff(self, spec: dict[str, Any] | None, redraw: bool = True) -> None:
@@ -1324,6 +1176,7 @@ class ViewerCore:
         else:
             self.guide_faded, self._diff_way = {}, None
         self.apply_filters()
+        self.mask_stage()
         if redraw:
             self.redraw()
 
@@ -1783,7 +1636,8 @@ class ViewerCore:
     def _ghost_shape(self, path: str):
         from ..geometry import read_brep
 
-        key = str(path)
+        # A task's live comparison reuses r0 filenames as more edits arrive.
+        key = (self.diff_spec or {}).get("fingerprint", "") + str(path)
         if key not in self._ghost_shapes:
             if len(self._ghost_shapes) > 32:
                 self._ghost_shapes.clear()
@@ -1879,8 +1733,8 @@ class ViewerCore:
             return None
         name = refs[0].get("component")
         item = self.items.get(name)
-        if item is None or item.placement is None or item.flat or name in self.drawn_at:
-            return None  # a part the guided assembly is showing is drawn there only: nothing to drag
+        if item is None or item.placement is None or item.flat or name in self.stage_hidden:
+            return None  # a part the staging animation is showing is drawn there only: nothing to drag
         return name, list(refs[0]["point"])
 
     def set_drag(self, instance: str | None, start: Any = None, grab: list[float] | None = None,
@@ -3138,7 +2992,6 @@ class ViewerCore:
     def redraw(self) -> None:
         if self.diff_callouts.pins:
             self._project_callouts(*self.window.Size(), self.scale)
-        self._project_incoming(*self.window.Size(), self.scale)
         if self.ground is not None:
             self.ground.update(self.view)
         self.view.Redraw()
@@ -3177,7 +3030,6 @@ class ViewerCore:
             self.context.Redisplay(self.cube, False)
         try:
             self._project_callouts(width, height, self.scale * (factor if rescale else 1.0))
-            self._project_incoming(width, height, self.scale * (factor if rescale else 1.0))
             if self.ground is not None:
                 self.ground.update(self.view)
             hint = not hint and self.hint_label is not None and self.context.IsDisplayed(self.hint_label)
@@ -3196,8 +3048,6 @@ class ViewerCore:
                 self.context.Redisplay(self.cube, False)
             if redraw and (rescale or (width, height) != (win_w, win_h)):
                 self.redraw()
-            elif (width, height) != (win_w, win_h):
-                self._project_incoming(win_w, win_h, self.scale)  # the labels where the screen has them
         if not ok:
             raise RuntimeError("offscreen render failed (V3d_View::ToPixMap)")
         if not image.Save(TCollection_AsciiString(str(path))):
@@ -3213,8 +3063,9 @@ class ViewerCore:
         keeps only an empty, closed core."""
         if self.closed:
             return
+        # Make this view current again before OCCT releases its shader resources.
+        self.view.Redraw()
         self.diff_callouts.clear()
-        self.guide_overlay.clear()
         self.markup.close()
         self.context.RemoveAll(False)
         self.view.Remove()

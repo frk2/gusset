@@ -1933,82 +1933,22 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
   back to Claude Code status when the turn ends, including after Stop. Hidden conversations do not animate.
   With reduced motion on, Working… stays visible with still dots.
 
-- **Changes as they land: the guided assembly** (asked for by Faraz on 2026-12-09; decided the same day, Scratchpad
-  mockup "Guided assembly — mockup", answers A, A, A; `app/incoming.py`; it replaces the Incoming row of #163). While
-  the viewport previews an open task, its agent's parts join by purpose (2026-12-12). The agent plans each step
-  before adding parts. Every placing call requires a short `intent`. For all parts with that purpose mated to a
-  shared host or each other, repeat the intent and `together` (all moving instance names) on every add and mate.
-  Four screws securing a plate go together, a bearing supporting a shaft on the same plate goes separately, and
-  a bolt with its washer and nut forms one group. The agent judges purpose. Gusset checks the list, intent and
-  mates and keeps them in the task's `groups.json`. A proposal waits for outstanding mates.
-  For a hardware replacement the task agent calls `collect_group` once with all the chosen mock sources.
-  A pivot stack includes both ends, even when the bearings and clamp attach to different supports.
-  Additional stock parts (such as a head spacer) can join the same group as `extras`, each with its
-  own instance name, target, local frame and rigid join. A later joint adjustment retains the group.
-  Gusset expands sources to moving instances, holds the downloaded models off screen and returns their
-  seats, frames and existing joints. A failed download leaves the mocks seated. Retry with the corrected
-  list to reuse the project’s successful imports. One `place_group` supplies any frame and joint edits
-  and one world direction per instance. The replacement solves in one sandbox transaction. An ordinary
-  `lock_mock` on repeated instances also needs a direction for each instance.
-  For individual calls each mate still solves in the sandbox. The live view collects the parts off screen, then frames all paths and
-  targets from the first member's side. Each member uses its own `comes_from` on the same clock.
-  Equal travel keeps same-side parts in order. The caption wraps the whole purpose and counted list. The group lands
-  and pulses together. One lower-left balloon shows the purpose and lists the parts by size, counting repeated
-  instances of each source. With reduced motion they appear together in place. The same group becomes one Diff
-  row and a task Show me naming a member frames the group, keeping its notes and measurements.
-  A lone part the agent adds that nothing holds yet (no joint, fixed position, dimension or constraint), or a new part no instance
-  uses, drops in beside the assembly (to the screen's right, 1.2 s, the camera taking both in) and hovers there, bobbing
-  gently for 15 s, in a **bubble**: a strip that stays still in the viewport's lower left, as tall as the busy gears
-  in its lower right and level with them (asked for by Faraz on 2026-12-11, so it hides little of the view), whatever
-  the part and camera do (asked for on 2026-12-10: a bubble beside the part bounced around, and its leader overlapped
-  the part; there is no leader), the camera panned the least it takes so the hovering part is never under it. Its
-  first line has its step number, its plain-English name (the tool's `title`) with its
-  sizes (asked for the same day: a catalog part's own label, "M12 × 30", "12 mm × 400", a bearing's bore × OD × width
-  too; a vendor's M-thread and length; a STEP's box; a made part's stock, "1.6 mm sheet", "Ø25.4 × 3.175 tube") and
-  who makes or sells it (a maker and material, "OSH Cut · 6063-T52"; a vendor and part number; a catalog part and who
-  it is ordered from); its second "Waits for its joint" (or where it goes) and what it does (its `use`), each line cut
-  short with "…" when it does not fit. When a joint, a constraint or an allowed
-  position places a new part (also one placed as it is added, `place(target=...)`), its turn plays: the camera zooms in
-  where it goes (1.4 s), the part hovers just off its place on the side it comes in from (0.8 s), slides slowly into place (2.4 s, slow in and out), lands with an accent outline and "✓ Joined to <part>"
-  (0.8 s), then the bubble goes and the view zooms out to the whole assembly (1.4 s) before the next part's turn. The
-  bubble says "→ onto <part>" (the joint's other side, by its title) while it joins. **The way in is the agent's to
-  say** (asked for by Faraz on 2026-12-10: "a bolt should never be driven head first", then "ask the agent to
-  understand the part and give you this direction instead of codifying it"): every tool that places or moves a part
-  (`add_joint`, `edit_joint`, `fasten`, `place`, `fix_position`, `add_constraint`, `new_mock` and `lock_mock`, whose bought part
-  flies into the mock's place: decided by Faraz on 2026-12-11) takes `comes_from`, a world direction
-  from its place toward where it comes from ([x, y, z], or "+x", "-y", "above", "below"), which the `gusset:gusset-task`
-  skill has the agent work out from the part as a fitter would (a screw from its head's side so its tip leads, a nut
-  from the screw's tip, a part on a face from outside it). It is required in a task (decided by Faraz the same day):
-  such a call without it is refused and the agent calls again with it, a UI shortcut's call too (the agent adds it);
-  not a release, a `place` that floats the part beside the assembly, or a constraint between two references. It is
-  kept with the task by the joint it makes (a lock-down's: the joints that place the mock's instances, now the bought
-  part's; else the part) in `tasks/T-n/ways.json`. The controller saves the direction before it shows the tool's
-  solved scenes, so the first frame uses it even when the save is slow. A turn with none (a part a joint of an earlier
-  task places) comes along the joint's axis from the side away from the assembly, or, without a joint, from where it
-  was. **Re-arranging plays too** (asked for the same day: "any time the agent calls joint or
-  constrain, not just for new parts"): a part already in the assembly that a new or changed joint, a constraint or a
-  position puts somewhere new (more than 0.1 mm or 0.1°) takes the same turn, flying from where it was ("→ moves onto
-  <part>", "✓ Moved onto <part>"), and the parts that hang
-  on it and keep their place on it move with it. A joint's value alone (a hinge turned), a part that moved because one
-  it joins changed shape, and the ground do not take a turn. While it joins (asked for by Faraz on
-  2026-12-10; the zoom every fly-in shares, see "Fly-in") the camera looks at the face it joins isometrically: the face's normal (the side the part comes from) 54.7°
-  from the line of sight, as a cube's face in an iso view, turned to the camera's side with the world's up up (a level
-  face keeps the camera's heading), and the view zooms out from there. It is centred on the joint (its origin, else
-  its target) and zoomed in as close as leaves 80 % of the part, once it is in, in the view (asked for by Faraz on
-  2026-12-11: "at least 50% visible", then 80 %; measured by the part's box on screen), so the part may come in from past the
-  view's edge. The bodies in its way, where a line of sight
-  from the part (at its place or just off it) or from the joint's origin to the eye passes through them, fade to a
-  see-through grey during the zoom (80 %; every shown body when that cannot be worked out) and get their finish back as
-  the view zooms out; with reduced motion they are see-through for the 3 s its bubble shows. A part added while another's turn
-  plays waits its turn, not shown. `new_part`, `place`, `add_component`, `new_mock` and `import_part_step` refuse a task
-  agent's call without `title` and `use`. They are kept with the task in `tasks/T-n/incoming.json`, never in the project's
-  files. A rebuild pulses the other bodies it changed for 0.7 s, and a line in the viewport's top-left corner says what
-  the agent did ("T-3 rigid joint mount: stepper/frame/pilot → plate/face/4"; the last three, each for 6 s). All of it
-  is drawn only: assembly.py keeps where a part floats, a Ctrl-drag does not grab a part in play, and a diff, the
-  project view and another task have no guide and no ticker. A press or a scroll in the viewport takes the camera: the
-  turn playing moves no more. With reduced motion nothing moves: a part shows at its spot with its bubble, and a joined
-  one in place with its bubble for 3 s. The bubble and the ticker are drawn by OCCT (TopOSD), so window captures and
-  the agent's renders of the live view show them.
+- **Staged changes** (2026-12-16, `app/staged.py`). The first edit opens Diff in the previewed task.
+  Further edits refresh it in place. Hide diff stays in effect and work in a background task does not
+  take the viewport. The list groups changes by design reason. The animation follows successive solves.
+  A removal moves away from its seat and fades. When a bought part replaces a mock in the same instance,
+  the mock leaves first and Before keeps its old placement. Diff lists the bought part as Added.
+  All departures in a solve play before arrivals. Each joined part slides in separately, with the camera
+  looking isometrically at the seat and obstructions fading. Attached parts travel with their parent.
+  The agent supplies `comes_from`, a world vector from the seat toward the starting side (also "+x",
+  "-y", "above", "below"), for each placement, including a shortcut and each instance of a repeated mock.
+  Gusset keeps the directions by joint or instance in `ways.json`. New loose geometry and edits appear in
+  the comparison. Reduced motion shows the result immediately. Taking the camera ends the animation.
+- **Hardware in two calls.** `collect_group` gathers the bought sources for the whole stack, including
+  extra stock parts, and returns frames, seats and joints. A failed download leaves mocks in place.
+  Retry with the corrected list to reuse successful imports. `place_group` takes per-instance directions,
+  optional frames and joint edits, then fits the whole set in one transaction. Only pending collection
+  plans use `groups.json`. They have no effect on Diff rows or Show me targets.
 
 The Agent chat groups all tool calls in a turn under one collapsed row at the first call.
 The row counts the calls and flags any failures. Click it to see each call's status, arguments
@@ -2070,7 +2010,7 @@ scratchpad, so an agent never names something the user cannot find. Only the cod
   geometry shown; the agent never writes a number, and the tool returns the measured values for its reply. A ref
   not in the model, or a dimension Gusset cannot measure, fails the call with the reason.
 - **Diff.** The app calls a task's staged model its **Diff**, since that is what it is (the user's request,
-  2026-12-09). It never opens by itself: each update
+  2026-12-09). It opens on the first staged change. Each Show me update
   leaves a "Diff updated" card with Show diff › and its Show me pills in the agent's conversation, and the task's
   pinned review bar has **Diff**, a toggle: while the diff shows it reads Hide diff and a click hides it (Esc too).
   The conversation's header has no button for it. Shown, the bar above the viewport has the blue Diff
@@ -2124,7 +2064,7 @@ show the diff as it is.
 ### Fly-in
 
 One zoom for every fly-in onto one thing (asked for by Faraz on 2026-12-10: "make this a common zoom method in gusset
-so all zooms/fly in work the same way"; `app/flyin.py`): a part joining in the guided assembly, a double-click on a
+so all zooms/fly in work the same way"; `app/flyin.py`): a part joining in a staged diff, a double-click on a
 model tree row (`MainWindow.focus_row`), a click on one change of a diff, its row or its Show me pill
 (`MainWindow.focus_change`), and an agent's Show me (`MainWindow.focus_view`: what it marks, its parts choosing the
 face). Each:
@@ -2375,17 +2315,17 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   crowded points with arrows back to each changed feature, including every hole in a repeated pattern.
   Mark up works on the diff: marks pick faces of the part's shown build. Clicking a report picture
   opens that part's diff straight into markup.
-- **Reasons** (2026-12-16). Each staging tool takes a nonblank `reason` in the same call. A task agent
+- **Reasons** (2026-12-16). Each staging tool takes `what` (the concrete edit with values and units) and `reason` (why) in the same call. A task agent
   repeats that explanation across edits, additions, removals and corrections for the same purpose.
-  A missing reason fails before staging. Direct edits use the purpose of the chosen UI command. Sandbox
-  history keeps the purpose per file and named assembly statement, including through undo and redo.
+  A missing description or reason fails before staging. Direct edits use the purpose of the chosen UI command. Sandbox
+  history keeps both fields per file and named assembly statement, including through undo and redo.
   A revision keeps these reasons, the before and after values, part details and thumbnail keys. Older
-  records use available notes and group intents, and identify missing explanations. A group starts with
+  records use available notes and identify missing explanations. If the outer dimensions and measured regions are unchanged, Diff uses the staged edit or a saved proposal note. A group starts with
   its purpose and a numbered Show me control. The changed, added and removed parts beneath have separate
   fly-ins, including the saved before geometry of a removal. Report notes keep their own numbering.
 - **The change list** (`taskdiff.change_items`, `app/diff_view.py` `DiffList`, 2026-12-06). In the app a diff
   (a task's, one part's of a task, or ⇄ Versions) does not write its notes on the model: a light list beside the
-  viewport numbers groups by purpose. Older diffs fall back to assembly groups and report notes
+  viewport numbers groups by purpose. Older diffs fall back to report notes
   (one `?` row per unexplained change). Each has a bubble in its kind's colour: green added, red removed, amber changed or moved (a resized
   or moved feature, a moved instance, a change of both kinds; apart from the orange accent), grey unexplained. A
   new joint, constraint or dimension is an addition. The task overview leaves the viewport clear of labels.

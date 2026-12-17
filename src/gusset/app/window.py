@@ -376,9 +376,11 @@ class MainWindow(QMainWindow):
         self.last_bridge: dict[str, Any] | None = None
         self.controller.preview_overrides = self.preview
         self.animator = Animator(self._animate_step)
-        from .incoming import LiveChanges
+        from .staged import StageMotion
 
-        self.live = LiveChanges(self)  # an agent's parts join one at a time: the guided assembly (app/incoming.py)
+        self.stage_motion = StageMotion(self)
+        self._staged_tasks: set[str] = set()
+        self._pending_diffs: set[str] = set()
 
         # viewport + view bar
         self.viewer = OCCViewerWidget()
@@ -518,8 +520,7 @@ class MainWindow(QMainWindow):
         c.selectionChanged.connect(self.agent.set_chips)
         c.selectionChanged.connect(self._on_selection_changed)
         c.toolCalled.connect(lambda tool: self.statusBar().showMessage(f"agent: {tool}", 4000))
-        c.agentChanged.connect(self.live.agent_changed)
-        c.previewChanged.connect(lambda _on: self.live.refresh_ticker())
+        c.agentChanged.connect(self._agent_staged)
         self.viewer.selectionChanged.connect(c.set_selection)
         self.viewer.sceneClicked.connect(self._on_scene_clicked)
         self.viewer.ready.connect(self._on_viewer_ready)
@@ -2482,6 +2483,9 @@ class MainWindow(QMainWindow):
         self.open_project(root)
 
     def _on_project_opened(self, service) -> None:
+        self.stage_motion.stop()
+        self._staged_tasks.clear()
+        self._pending_diffs.clear()
         self.end_row_focus()
         self.hide_scratchpad()
         if self.diff is not None:
@@ -2559,7 +2563,7 @@ class MainWindow(QMainWindow):
             if prev is None or not inst.get("placement") or prev.get("moved") == inst.get("moved") \
                     or inst["name"] in skip:
                 continue  # not one its constraints moved (an edit of assembly.py moves it without a glide), or one
-                # that the guided assembly shows joining (app/incoming.py)
+                # that the staged diff shows joining (app/staged.py)
             a, b = pose.from_list(prev["placement"]), pose.from_list(inst["placement"])
             way = self._how_far(a, b)
             if way["mm"] < 1e-4 and way["deg"] < 1e-4:
@@ -2613,7 +2617,6 @@ class MainWindow(QMainWindow):
         self.loose_shown &= self.loose
         old = {i.name for i in self.scene_items}
         self.scene_items = event["scene"]
-        self.live.partial(event)  # a task's new parts wait for their turns in the guided assembly
         placed = [i["name"] for i in (asm or {}).get("instances", []) if i.get("placement")]
         if self._first_load and not self._partial_shown:
             self._display(fit=placed or True, assembly=asm)  # the first look: framed at once, as a whole build is
@@ -2660,8 +2663,9 @@ class MainWindow(QMainWindow):
         self.assembly_panel.set_assembly(self.assembly)
         self.joints_panel.set_assembly(self.assembly)
         first = self._first_load
-        self.live.prepare(event, first)  # the guided assembly's parts in play (shown, loose parts too)
-        hidden = self.loose - self.loose_shown - set(self.live.waiting)
+        if event.get("staged") and not first and event["source"] == f"task:{self.controller.preview_id}":
+            self.stage_motion.enqueue(before, self.scene_items, event)
+        hidden = self.loose - self.loose_shown
         new = (set(self.items) | {i.name for i in event["scene"]}) - hidden
         old |= {i.name for i in self.scene_items}
         self.scene_items = event["scene"]
@@ -2669,20 +2673,20 @@ class MainWindow(QMainWindow):
         fit: bool | list[str] = first or bool(new - old)
         if first and self.assembly and self.assembly.get("ok"):
             fit = [i["name"] for i in self.assembly["instances"]]  # the assembly, not loose parts
-        if self.live.live_build:
-            fit = False  # a task agent's build: the guided assembly moves the camera (app/incoming.py)
+        if self.stage_motion.playing:
+            fit = False
         # the rest of a first build whose start is shown already: the camera glides
         glide = bool(fit) and first and partial
         if first and partial and not new - old:
             glide = fit = False  # nothing new since the build so far: the camera stays where the user put it
         self._display(fit=False if glide else fit)
-        flying = self.live.land()
+        self.stage_motion.start()
         if glide and fit is True:
             self.viewer.fit()
         elif glide:
             self.viewer.fit_to(fit)
         if not first and self.part_drag.state == "idle":
-            self._glide_moved(before, self.assembly, skip=flying)
+            self._glide_moved(before, self.assembly, skip=self.stage_motion.hidden)
         self.part_drag.reapply()  # a build that lands mid-drag leaves the dragged parts where the drag has them
         self._first_load = False
         self._update_checks_tab()
@@ -2969,7 +2973,7 @@ class MainWindow(QMainWindow):
     # --------------------------------------------------------------- assembly
     def focus_row(self, kind: str, name: str) -> bool:
         """A double-click on a row of the model tree: fly in to what it is (a part, an instance, a joint, a datum,
-        reference, dimension or constraint) as a part joining in the guided assembly does (app/flyin.py: as close,
+        reference, dimension or constraint) as a part joining in the staged diff does (app/flyin.py: as close,
         iso to its face, what is in its way see-through), the row's selection kept. A joint, or a part a joint
         places: iso to the face it joins, from the side its part comes in from; else its largest flat face (a
         datum, dimension or constraint: of the parts it is on). The next click in the viewport or the tree, or Esc,
@@ -3799,7 +3803,7 @@ class MainWindow(QMainWindow):
     def _display(self, fit: bool | list[str] = False, assembly: dict[str, Any] | None = None) -> None:
         """Show the build in the viewport in one pass (``fit``: everything, or the named items). ``assembly``: a
         build so far's (``_show_partial``), else the window's."""
-        hidden = self.loose - self.loose_shown - set(self.live.waiting)
+        hidden = self.loose - self.loose_shown
         mine = self.hidden if self.diff is None else set()  # a diff shows every part a task touched
         items = [flat_variant(i, self.items[i.source]) if i.source in self.flat_view else i for i in self.scene_items
                  if not (i.placement is None and i.name in hidden) and not visibility.part_hidden(mine, i.name)]
@@ -4147,7 +4151,25 @@ class MainWindow(QMainWindow):
         self.task_banner.style().polish(self.task_banner)
         self.task_banner.show()
 
+    def _agent_staged(self, task: str, tool: str) -> None:
+        """Open once per task. Respect Hide diff and leave background tasks in the background."""
+        if not self.has_scratchpad(task):
+            return
+        if task != self.controller.preview_id:
+            if task not in self._staged_tasks:
+                self._pending_diffs.add(task)
+            return
+        if self.scratch and self.scratch["owner"] == task:
+            self._staged_tasks.add(task)
+            self._scratch_timer.start(100)
+        elif task not in self._staged_tasks and self.scratch is None and self.diff is None:
+            self._staged_tasks.add(task)
+            # A loose component can be about to replace an assembly instance.
+            # Keep the assembly framed when the Diff panel first appears.
+            self.show_scratchpad(task, refit=not self.assembly)
+
     def _on_preview_changed(self, on: bool) -> None:
+        self.stage_motion.stop()
         tid = self.controller.preview_id
         if self.scratch is not None and self.scratch["owner"] != tid:
             self.hide_scratchpad()  # the user previews another model: the scratchpad's makes way
@@ -4157,6 +4179,9 @@ class MainWindow(QMainWindow):
             if task is not None:
                 self.agent.show_task(task)
             self.agent.show_conversation(tid)
+        if tid in self._pending_diffs:
+            self._pending_diffs.remove(tid)
+            self._agent_staged(tid, "")
         self._update_task_banner()
         self._refresh_history()
         self.statusBar().showMessage("Showing the task's staged project: edits here join the task" if on else
@@ -4825,7 +4850,7 @@ class MainWindow(QMainWindow):
         self.diff_bar.set_versions(timeline, state.get("a"), state.get("b"))
         self.diff_bar.show()
         self.viewer.clear_selection()
-        self._apply_diff(fit=refit)
+        self._apply_diff(fit=refit and not self.stage_motion.playing)
         if state.get("scratch"):
             self.statusBar().showMessage("Diff: Show me on a change or the agent's notes; Esc hides it", 6000)
         else:
@@ -4853,6 +4878,7 @@ class MainWindow(QMainWindow):
         if core is None or self.diff is None:
             return
         self.end_show_me()
+        self.stage_motion.stop()
         if self.diff.get("focus") == key:
             return
         # A removed body has no After, and a new one has no Before.
@@ -4883,10 +4909,11 @@ class MainWindow(QMainWindow):
     def set_diff_mode(self, mode: str) -> None:
         if self.diff is None or self.diff["spec"].get("additions_only"):
             return
+        self.stage_motion.stop()
         refit = (mode == "side") != (self.diff["mode"] == "side")
         self.diff["mode"] = mode
         self.diff_bar.set_mode(mode)
-        self._apply_diff(fit=refit)
+        self._apply_diff(fit=refit and not self.stage_motion.playing)
 
     def flip_diff(self) -> None:
         """Space: Before and After in place."""
@@ -4905,7 +4932,9 @@ class MainWindow(QMainWindow):
         self.mark_up(tid if tid and tasks is not None and tasks.open_id == tid else None)
 
     def _show_staged_model(self) -> None:
-        if self.diff is not None:
+        if self.scratch is not None:
+            self.hide_scratchpad()
+        elif self.diff is not None:
             self.exit_diff()
 
     def exit_diff(self, keep_camera: bool = False) -> None:
@@ -4962,7 +4991,7 @@ class MainWindow(QMainWindow):
             return bool(self.scratchpad_record(owner))
         return tasks is not None and tasks.is_open(owner)
 
-    def show_scratchpad(self, owner: str, then=None) -> None:
+    def show_scratchpad(self, owner: str, then=None, *, refit: bool = True) -> None:
         """Show an agent's scratchpad: a task's staged changes coloured as a diff (green added, red removed, orange
         changed) with the rest of its staged model around them, or the project for the main agent's; the Show me's
         of both in the list beside the viewport. ``then`` runs once it is shown."""
@@ -4983,7 +5012,7 @@ class MainWindow(QMainWindow):
         if self.controller.preview_id != owner:
             self.controller.set_preview(owner)
         self.controller.run_async(self.controller.scratch_spec, owner, busy=f"Comparing what {owner} staged…",
-                                  on_done=lambda spec: self._show_scratch(scratch, spec, then))
+                                  on_done=lambda spec: self._show_scratch(scratch, spec, then, refit=refit))
 
     def refresh_scratchpad(self) -> None:
         """The shown scratchpad again (its agent staged more, wrote its Show me's again, or proposed), keeping the
@@ -5048,6 +5077,7 @@ class MainWindow(QMainWindow):
         scratch = self.scratch
         if scratch is None:
             return
+        self.stage_motion.stop()
         self.scratch = None
         self.end_show_me()
         self.agent.set_diff_shown(None)
@@ -5143,14 +5173,11 @@ class MainWindow(QMainWindow):
         if self.diff is not None and self.diff.get("focus") is not None:
             self.diff["focus"] = None
             self._apply_diff()
-        groups = view.get("join_groups") or []
-        words = [f"{g['intent']} · {g['contents']}" for g in groups]
-        if view.get("text"):
-            words.append(view["text"])
+        self.stage_motion.stop()
         shown = self.show_me(view.get("label") or view["id"], names=view.get("parts") or [],
                              refs=view.get("refs") or [], notes=view.get("notes") or [],
                              dimensions=view.get("dimensions") or [], point=view.get("point"), size=view.get("size"),
-                             key=key, text=" · ".join(words), fly_in=True, whole_group=bool(groups))
+                             key=key, text=view.get("text", ""), fly_in=True)
         if shown:
             self.diff_list.set_focus(key)
         return shown
@@ -5159,14 +5186,13 @@ class MainWindow(QMainWindow):
     def show_me(self, label: str, names=(), refs=(), notes=(), dimensions=(), point=None, size=None,
                 direction=None, key: str | None = None, text: str = "", color: str | None = None,
                 glide: bool = True, keep_selection: bool = False, fade: float | None = None, frame=None,
-                fly=None, fly_in: bool = False, whole_group: bool = False, focus_parts=()) -> bool:
+                fly=None, fly_in: bool = False, focus_parts=()) -> bool:
         """Show me (``app/showme.py``), the same from every pill: glide the camera to what it names, the other parts
         see-through (``fade``: how much; Show me's own by default), its faces and edges on top (``color``: a finding's
         severity, else the Show me blue), its notes and measured dimensions on the geometry. ``frame``: a box to
         glide to instead of what it names. ``fly`` (app/flyin.py's ``FlyIn``): fly in there instead, only what is in
         its way see-through. ``fly_in``: the fly-in onto what it shows (``flyin.plan_on``, as a diff's change: iso to
-        the face of the joint that places it, else its largest flat face). The whole_group flag frames all
-        group members even when a mark names just one. focus_parts limits annotations during part focus.
+        the face of the joint that places it, else its largest flat face). focus_parts limits annotations during part focus.
         Esc, or the next Show me, puts the view back."""
         from . import flyin
         from .viewer import SHOW_ME_FADE
@@ -5174,7 +5200,7 @@ class MainWindow(QMainWindow):
         core = self.viewer.ensure_core()
         if not keep_selection:  # (a selected joint's Show me keeps the joint selected, for the agent)
             self.viewer.clear_selection()  # the selection colour would hide what it points at
-        if (self.showing_me or {}).get("fly") is not None and not self.live.playing:
+        if (self.showing_me or {}).get("fly") is not None and not self.stage_motion.playing:
             core.clear_see_through(redraw=False)  # the last fly-in's way
         fly_in = fly_in and fly is None
         fade = 0.0 if fly is not None or fly_in else fade  # a fly-in: only what is in its way, below
@@ -5187,7 +5213,7 @@ class MainWindow(QMainWindow):
             # are never in its own way. Without marks, its parts.
             on = dict.fromkeys([*names, *(r.get("component", "") for r in refs)])
             on = [i.name for n in on if n for i in core.items_for(n)]
-            subject = flyin.as_box(box) if whole_group else flyin.as_box(result.get("marks")) or flyin.as_box(box)
+            subject = flyin.as_box(result.get("marks")) or flyin.as_box(box)
             least = max(20.0, SHOW_ME_LEAST * flyin.size_of(flyin.as_box(box)))
             if flyin.size_of(subject) < least:
                 subject = flyin.grown(subject, (least - flyin.size_of(subject)) / (2 * 3 ** 0.5))
@@ -5234,7 +5260,7 @@ class MainWindow(QMainWindow):
         if core is not None:
             if focused:
                 core.set_hidden(self._hidden_marks(), redraw=False)
-            if fly is not None and not self.live.playing:
+            if fly is not None and not self.stage_motion.playing:
                 core.clear_see_through(redraw=False)  # a fly-in's way: their finish again
             core.clear_show_me(redraw=self.diff is None)
             if self.diff is not None:
@@ -5252,6 +5278,7 @@ class MainWindow(QMainWindow):
         self.controller.set_auto_apply(on)
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        self.stage_motion.stop()
         self.components.shutdown()
         self.tree.thumbs.shutdown()
         self.animator.stop()

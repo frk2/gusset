@@ -219,6 +219,20 @@ def is_mutating(tool: str, args: dict[str, Any] | None = None) -> bool:
     return True
 
 
+def staging_error(tool: str, args: dict) -> str | None:
+    """Validate the review text before an agent opens or mutates a sandbox."""
+    if not is_mutating(tool, args):
+        return None
+    reason, what = args.get("reason"), args.get("what")
+    if not isinstance(reason, str) or not reason.strip():
+        return f"{tool} needs a reason. Explain why this change is needed."
+    words = what.strip().lower().strip(".!") if isinstance(what, str) else ""
+    if (not words or words == reason.strip().lower().strip(".!") or
+            words in {"change", "changed", "modified", "updated", "added", "removed", "edited", "fixed", tool}):
+        return f"{tool} needs what changed. Name the edit and give old and new values with units where applicable."
+    return None
+
+
 def what_changed(files: list[dict[str, str]]) -> dict[str, Any]:
     """The parts, components and other files a list of changed files touches."""
     parts: dict[str, str] = {}
@@ -370,6 +384,8 @@ def diff_view(task_dir: Path, entry: dict[str, Any], **extra: Any) -> dict[str, 
             fields += [f"{axis} {a:g} → {b:g} mm" for axis, a, b in zip("XYZ", before["size"], after["size"], strict=False)
                        if a != b]
         out["measurements"] = fields
+        # Tolerances, machining instructions and frame edits can leave the solid unchanged.
+        out["what"] = entry.get("what") or " · ".join(c["what"] for c in notes if c.get("what"))
     if entry.get("status") == "added":
         # A new part has no geometric delta. Anchor its review notes to the body, not to individual features.
         # Older tasks kept a region for the whole solid, so its centroid can stand in for the saved anchor.
@@ -845,8 +861,10 @@ class TaskManager:
         tid = task_id or self.open_id
         if tid and self.has_sandbox(tid):
             reasons = self.sandbox(tid).history.reasons() | self._load(tid).get("reasons", {})
-            if reasons:
-                h.update(json.dumps(reasons, sort_keys=True).encode())
+            details = self.sandbox(tid).history.details() | self._load(tid).get("details", {})
+            for data in (reasons, details):
+                if data:
+                    h.update(json.dumps(data, sort_keys=True).encode())
         for staged in (STAGED, STAGED_SKILLS):
             if (root / staged).is_file():
                 h.update(_sha((root / staged).read_bytes()).encode())
@@ -882,11 +900,9 @@ class TaskManager:
             makers, skills = self._staged_user(tid)
             if not files and not makers and not skills:
                 raise TaskError(f"{task['id']} has no changes to propose")
-            for group in self.join_groups(tid):
-                missing = set(group["parts"]) - group.get("mates", {}).keys()
-                if len(group["parts"]) > 1 and missing and set(group["parts"]).intersection(scene_of(sb.assembly)):
-                    raise TaskError(f"Finish the group {group['intent']!r}: mate {', '.join(sorted(missing))} "
-                                    "with the same intent and together list, or correct the list with edit_joint.")
+            for plan in self.replacement_plans(tid):
+                if set(plan["parts"]).intersection(scene_of(sb.assembly)):
+                    raise TaskError(f"Finish fitting {plan['intent']!r} with place_group before proposing.")
             if asked := asking_position(task):
                 raise TaskError(f"you asked the user whether to hold {', '.join(asked)} at a position: end your turn "
                                 "and wait for their answer before you propose")
@@ -942,6 +958,7 @@ class TaskManager:
         scratchpad's live view uses it too (``rev`` 0, before anything is proposed)."""
         tid = task["id"]
         reasons = sb.history.reasons() | task.get("reasons", {})
+        details = sb.history.details() | task.get("details", {})
         touched = what_changed(files)
         touched_all = {**touched["parts"], **touched["components"]}
         names = sorted(n for n, s in {**touched["parts"], **touched["components"]}.items() if s != "deleted")
@@ -974,6 +991,7 @@ class TaskManager:
                                                 main.results.get(name) if status != "added" else None,
                                                 built.get(name) if status != "deleted" else None, mine,
                                                 addition=status == "added")
+                entry["what"] = next((details[p] for p in paths if p in details), "")
                 _part_reasons(entry, reasons, paths)
                 entries.append(entry)
         unexplained, no_change = self._number(entries, notes)
@@ -1023,9 +1041,7 @@ class TaskManager:
                          "changes": asm_changes,
                          "notes": [{k: c[k] for k in ("n", "what", "why", "mark", "changes") if c.get(k)}
                                    for c in numbered]},
-            "scene": scene, "reasons": reasons,
-            "join_groups": [g for g in self.join_groups(tid) if len(g["parts"]) > 1
-                            and set(g["parts"]) <= scene["after"].keys() & g.get("mates", {}).keys()],
+            "scene": scene, "reasons": reasons, "details": details,
             "welds": {side: capture_welds(asm, self.task_dir(tid), affected=weld_instances)
                       for side, asm in assemblies.items()},
             "other": touched["other"],
@@ -1139,7 +1155,7 @@ class TaskManager:
             revision = c["revision"]
             self._number_rest(revision)
             spec = task_spec(d, {"id": task_id, "revisions": [revision], "versions": {}}, 0)
-            spec = dict(spec, staged=True, proposed=False, title=f"{task_id} staged")
+            spec = dict(spec, staged=True, proposed=False, fingerprint=fingerprint, title=f"{task_id} staged")
             self._scratch[task_id] = (key, spec)
             return spec
 
@@ -1379,61 +1395,29 @@ class TaskManager:
         return task
 
     # ------------------------------------------------------------------ cards
-    def note_reason(self, task_id: str, key: str, reason: str) -> None:
+    def note_reason(self, task_id: str, key: str, reason: str, what: str) -> None:
         """Skills and manufacturers are staged outside project history."""
         with self._lock:
             task = self._load(task_id)
             task.setdefault("reasons", {})[key] = reason
+            task.setdefault("details", {})[key] = what
             self._save(task)
 
-    def note_use(self, task_id: str | None, names: list[str], use: str, title: str = "") -> None:
-        """What the agent said a part it added is called in plain English (a tool's ``title``) and does (its ``use``):
-        the viewport's guided assembly shows them in the part's bubble (app/incoming.py). Kept with the task
-        (``incoming.json``), never in the project's files."""
-        use = " ".join(str(use or "").split())[:160]
-        title = " ".join(str(title or "").split())[:60]
-        if not (use or title) or not names or not self.is_open(task_id):
-            return
-        with self._lock:
-            uses = self.uses(task_id)
-            uses.update(dict.fromkeys(names, {"title": title, "use": use}))
-            d = self.task_dir(task_id)
-            d.mkdir(parents=True, exist_ok=True)
-            tmp = d / "incoming.json.tmp"
-            tmp.write_text(json.dumps(uses, indent=1), encoding="utf-8")
-            os.replace(tmp, d / "incoming.json")
-
-    def uses(self, task_id: str | None) -> dict[str, dict[str, str]]:
-        """``note_use``'s words of a task: part, component or instance name -> {"title", "use"}."""
-        if not task_id:
-            return {}
-        try:
-            data = json.loads((self.task_dir(task_id) / "incoming.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-        if not isinstance(data, dict):
-            return {}
-        out = {}
-        for k, v in data.items():
-            if isinstance(v, dict):
-                out[str(k)] = {"title": str(v.get("title") or ""), "use": str(v.get("use") or "")}
-            else:  # a task from before titles: its use alone
-                out[str(k)] = {"title": "", "use": str(v)}
-        return out
-
-    def join_groups(self, task_id: str | None) -> list[dict]:
-        """The agent's assembly steps, including groups still being collected."""
+    def replacement_plans(self, task_id: str | None) -> list[dict]:
+        """Pending collect_group calls only. Ignore legacy animation groups."""
         if not task_id:
             return []
         try:
-            return json.loads((self.task_dir(task_id) / "groups.json").read_text(encoding="utf-8"))
+            saved = json.loads((self.task_dir(task_id) / "groups.json").read_text(encoding="utf-8"))
+            return [g for g in saved if "replacements" in g]
         except (OSError, ValueError):
             return []
 
-    def note_group(self, task_id: str, group: dict) -> None:
+    def note_plan(self, task_id: str, group: dict) -> None:
         with self._lock:
-            groups = [g for g in self.join_groups(task_id) if not set(g["parts"]).intersection(group["parts"])]
-            groups.append(group)
+            groups = [g for g in self.replacement_plans(task_id) if not set(g["parts"]).intersection(group["parts"])]
+            if "replacements" in group:
+                groups.append(group)
             path = self.task_dir(task_id) / "groups.json"
             tmp = path.with_suffix(".json.tmp")
             tmp.write_text(json.dumps(groups, indent=1), encoding="utf-8")
@@ -1442,7 +1426,7 @@ class TaskManager:
 
     def note_way(self, task_id: str | None, keys: list[str], way: list[float] | tuple[float, ...]) -> None:
         """The way the agent said a part comes in as it joins (a joint tool's ``comes_from``: a world direction from
-        its place), by the joint that places it or the part (app/incoming.py ``way_keys``): the guided assembly flies
+        its place), by the joint that places it or the part (app/staged.py ``way_keys``): the viewport flies
         it in from there. Kept with the task (``ways.json``), never in the project's files."""
         if not keys or way is None or not self.is_open(task_id):
             return

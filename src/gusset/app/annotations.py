@@ -56,6 +56,7 @@ from OCP.Geom import Geom_CartesianPoint
 from OCP.GeomAbs import GeomAbs_Line
 from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt, gp_Trsf
 from OCP.Graphic3d import (
+    Graphic3d_DisplayPriority,
     Graphic3d_TMF_ZoomPers,
     Graphic3d_TransformPers,
     Graphic3d_ZLayerId_Topmost,
@@ -1327,6 +1328,10 @@ class Annotations:
         if top:
             name.SetZLayer(Graphic3d_ZLayerId_TopOSD)
         self.context.Display(name, 0, -1, False)
+        if not top:
+            # Keep the depth-tested plane names after the ground and its grid, even
+            # when a render removes and restores them in a different order.
+            self.context.SetDisplayPriority(name, Graphic3d_DisplayPriority.Graphic3d_DisplayPriority_Above1)
         self.context.Deactivate(name)
         self.ais.append(name)
 

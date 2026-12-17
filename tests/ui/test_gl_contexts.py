@@ -70,14 +70,23 @@ def test_occt_calls_release_qts_context(qtbot, plate_project, fake_cli):
 def test_viewer_beside_a_webengine_view_draws_cleanly(qtbot, plate_project, fake_cli, evidence_dir, capfd):
     from PySide6.QtWebEngineWidgets import QWebEngineView
 
-    w = open_window(qtbot, plate_project, count=1)
+    from gusset.app.window import MainWindow
+
+    # Let Qt choose an OpenGL surface before OCCT binds its native window. Adding the
+    # first WebEngine view to an already shown window can replace that window on X11.
+    w = MainWindow()
+    qtbot.addWidget(w)
     page = QWebEngineView()
     try:
+        w._dock("Page", page, Qt.DockWidgetArea.RightDockWidgetArea, 400)
         page.setHtml(ANIMATED)
-        dock = w._dock("Page", page, Qt.DockWidgetArea.RightDockWidgetArea, 400)
-        dock.show()
+        w.show()
+        qtbot.waitExposed(w)
+        w.open_project(plate_project)
+        qtbot.waitUntil(lambda: w.viewer.view_started and bool(w.viewer.core.ais), timeout=30000)
         qtbot.waitUntil(lambda: page.title().isdigit() and int(page.title()) > 5, timeout=30000)
         core = w.viewer.core
+        window_id = int(w.viewer.winId())
         for i in range(60):
             core.set_items(list(core.items.values()))  # new buffers for every presentation
             w.statusBar().showMessage(f"redraw {i}")  # Qt composites the window again
@@ -87,6 +96,7 @@ def test_viewer_beside_a_webengine_view_draws_cleanly(qtbot, plate_project, fake
         frames = int(page.title())
         qtbot.wait(300)
         assert int(page.title()) > frames  # the page still draws
+        assert int(w.viewer.winId()) == window_id
         capture_window(w, w.viewer, evidence_dir / "ui-viewer-beside-webengine.png")
     finally:
         out = capfd.readouterr()
@@ -94,7 +104,7 @@ def test_viewer_beside_a_webengine_view_draws_cleanly(qtbot, plate_project, fake
         page.deleteLater()  # before the default profile goes at exit
         qtbot.wait(50)
     errors = [line for line in (out.out + out.err).splitlines()
-              if any(s in line for s in ("TKOpenGl | Type: Error", "glBufferData", "VBO creation", "Main FBO"))]
+              if any(s in line for s in ("TKOpenGl | Type: Error", "glXMakeCurrent() has failed", "glBufferData", "VBO creation", "Main FBO"))]
     assert not errors, errors[:6]
 
 

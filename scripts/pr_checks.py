@@ -15,8 +15,10 @@ Nothing on Windows or macOS. Run it on a virtual display (the UI probes open win
     xvfb-run -a -s "-screen 0 1920x1080x24" uv run python scripts/pr_checks.py
     uv run python scripts/pr_checks.py --plan         # print the commands only
     ... scripts/pr_checks.py --failed                 # lint, then only what failed in the last run
+    ... scripts/pr_checks.py --software               # Mesa instead of the host GL driver
     ... scripts/pr_checks.py --all-probes             # every pr_ui probe, whatever changed
 
+Linux stops a stuck pr_ui probe after 45 s, saves diagnostics in stall-*/ under the report folder and continues.
 The last run's evidence and failures are kept in .gusset-verify/pr-checks/ (`last.json`). `--failed` reruns the
 failed probes and tests by name, so a fix is checked in seconds; run the whole checks once more before you push.
 """
@@ -42,6 +44,9 @@ STATE = OUT / "last.json"
 UI_JUNIT = OUT / "junit-ui.xml"  # gusset-verify's, in its --out folder
 TESTS_JUNIT = OUT / "junit-tests.xml"
 RERUN_JUNIT = OUT / "junit-rerun.xml"
+# --failed can mix UI probes and other tests. Branch test files can also contain pr_ui cases.
+PYTEST = (["uv", "run", "python", "-m", "gusset.verify.probes"] if sys.platform.startswith("linux")
+          else ["uv", "run", "pytest", "-q"])
 
 
 def git(*args: str) -> str:
@@ -72,9 +77,13 @@ def plan(paths: list[str], all_probes: bool = False) -> list[tuple[str, list[str
                                 f"--out={OUT.relative_to(ROOT).as_posix()}"]))
     tests = [p for p in paths if p.startswith("tests/") and Path(p).name.startswith("test_") and p.endswith(".py")
              and not p.startswith(OPT_IN_SUITES) and (ROOT / p).is_file()]
+    # These two pr_ui probes live with the agent tests, outside tests/ui.
+    cards = "tests/agent/test_interference_card.py"
+    if all_probes and cards not in tests:
+        tests.append(cards)
     if tests:
         junit = TESTS_JUNIT.relative_to(ROOT).as_posix()
-        commands.append(("tests", ["uv", "run", "pytest", "-q", f"--junitxml={junit}", *tests]))
+        commands.append(("tests", [*PYTEST, f"--junitxml={junit}", *tests]))
     if any(p.startswith(".github/") for p in paths):
         commands.append(("ci", ["python3", "-m", "unittest", "discover", "-s", ".github/ci"]))
     if any(p.startswith(BACKLOG) for p in paths):
@@ -105,13 +114,29 @@ def rerun_plan(state: dict) -> list[tuple[str, list[str]]]:
     commands = [("lint", ["uv", "run", "ruff", "check", "."])]
     nodes = state.get("ui", []) + state.get("tests", [])
     if nodes:
-        commands.append(("rerun", ["uv", "run", "pytest", "-q", "-p", "no:cacheprovider",
-                                   f"--junitxml={RERUN_JUNIT.relative_to(ROOT).as_posix()}", *nodes]))
+        commands.append(("rerun", [*PYTEST, f"--junitxml={RERUN_JUNIT.relative_to(ROOT).as_posix()}", *nodes]))
     if state.get("ci"):
         commands.append(("ci", ["python3", "-m", "unittest", "discover", "-s", ".github/ci"]))
     if state.get("backlog"):
         commands.append(("backlog", BACKLOG_CHECK))
     return commands
+
+
+def check_env(software: bool) -> dict[str, str]:
+    env = dict(os.environ, GUSSET_EVIDENCE_DIR=str(OUT))
+    # The outer uv run has already prepared the checkout's environment.
+    if Path(sys.prefix) == ROOT / ".venv":
+        env["UV_NO_SYNC"] = "1"
+    # Let Qt choose compositing per window. Forcing GL on all widgets can
+    # crash an unrelated native viewport at V3d_View.SetWindow on NVIDIA.
+    env.pop("QT_WIDGETS_RHI", None)
+    env.pop("QT_WIDGETS_RHI_BACKEND", None)
+    env.pop("WAYLAND_DISPLAY", None)
+    if software:
+        flags = env.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
+        env.update(LIBGL_ALWAYS_SOFTWARE="1", __GLX_VENDOR_LIBRARY_NAME="mesa",
+                   QTWEBENGINE_CHROMIUM_FLAGS=(flags + " --disable-gpu").strip())
+    return env
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -120,6 +145,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plan", action="store_true", help="print the commands without running them")
     parser.add_argument("--failed", action="store_true", help="lint, then only what failed in the last run")
     parser.add_argument("--all-probes", action="store_true", help="run every pr_ui probe, whatever changed")
+    parser.add_argument("--software", action="store_true", help="use Mesa software GL and disable Chromium GPU")
     args = parser.parse_args(argv)
     if args.failed:
         if not STATE.is_file():
@@ -136,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"pr_checks: reminder: add this PR's {BACKLOG}<PR number>.md (what to try on Windows and macOS; "
                   f"{BACKLOG}README.md)", flush=True)
     results: dict[str, int] = {}
-    env = dict(os.environ, GUSSET_EVIDENCE_DIR=str(OUT))
+    env = check_env(args.software)
     if not args.plan:
         OUT.mkdir(parents=True, exist_ok=True)
         for junit in (UI_JUNIT, TESTS_JUNIT, RERUN_JUNIT):

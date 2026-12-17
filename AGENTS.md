@@ -15,6 +15,10 @@ Gusset is in development mode: pull requests should be fast. Per PR:
   edits, and the CI routing tests when `.github/` changes (`--plan` prints the commands). The window, controller,
   theme, kernel and project model select only the viewport probes; `--all-probes` runs every probe. After a
   failure, `--failed` repeats lint and only what failed (by name); run the whole checks once more before you push.
+  Linux uses the host GL driver by default. Pass `--software` for Mesa. A `pr_ui` probe has 45 seconds
+  including setup and teardown. On a stall the runner names it, saves the last output, Python frames, a native
+  trace (install `eu-stack` or `gdb`) and an Xvfb screenshot in `.gusset-verify/pr-checks/stall-*/`, then
+  continues with the next probe. Keep those diagnostics private. Use `--failed` to repeat stalled probes too.
   Add or mark a `pr_ui` probe for the behaviour you changed, and map a new module in `ui_scope.py`. A full
   `gusset-verify`, other suites and geometry goldens are not per-PR checks now: run them only when the change is
   in their area and a probe cannot show it, or when asked.

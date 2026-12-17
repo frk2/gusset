@@ -70,7 +70,7 @@ from .bridge_panels import SelectionBar
 from .components_panel import ComponentsPanel, DropZone, ImportDialog
 from .controller import AppController
 from .diff_view import STYLE as DIFF_STYLE
-from .diff_view import DiffBar, DiffList
+from .diff_view import DiffBar, DiffBubble, DiffList
 from .icons import action_icon, brand_icon
 from .panels import DfmPanel, ModelTree, provenance_detail
 from .part_drag import PartDrag
@@ -445,6 +445,7 @@ class MainWindow(QMainWindow):
         row_layout.setContentsMargins(0, 0, 0, 0)
         row_layout.setSpacing(0)
         row_layout.addWidget(self.viewer, 1)
+        self.diff_bubble = DiffBubble(self)
         self.diff_list = DiffList()  # a diff's changes, numbered, beside the viewport (app/diff_view.py)
         self.diff_list.hide()
         row_layout.addWidget(self.diff_list)
@@ -2663,8 +2664,6 @@ class MainWindow(QMainWindow):
         self.assembly_panel.set_assembly(self.assembly)
         self.joints_panel.set_assembly(self.assembly)
         first = self._first_load
-        if event.get("staged") and not first and event["source"] == f"task:{self.controller.preview_id}":
-            self.stage_motion.enqueue(before, self.scene_items, event)
         hidden = self.loose - self.loose_shown
         new = (set(self.items) | {i.name for i in event["scene"]}) - hidden
         old |= {i.name for i in self.scene_items}
@@ -2673,14 +2672,13 @@ class MainWindow(QMainWindow):
         fit: bool | list[str] = first or bool(new - old)
         if first and self.assembly and self.assembly.get("ok"):
             fit = [i["name"] for i in self.assembly["instances"]]  # the assembly, not loose parts
-        if self.stage_motion.playing:
+        if self.stage_motion.playing or (event.get("staged") and not first):
             fit = False
         # the rest of a first build whose start is shown already: the camera glides
         glide = bool(fit) and first and partial
         if first and partial and not new - old:
             glide = fit = False  # nothing new since the build so far: the camera stays where the user put it
         self._display(fit=False if glide else fit)
-        self.stage_motion.start()
         if glide and fit is True:
             self.viewer.fit()
         elif glide:
@@ -4159,7 +4157,9 @@ class MainWindow(QMainWindow):
             if task not in self._staged_tasks:
                 self._pending_diffs.add(task)
             return
+        animate = tool not in ("", "collect_group") and not self.showing_me
         if self.scratch and self.scratch["owner"] == task:
+            self.scratch["animate"] = animate or self.scratch.get("animate", False)
             self._staged_tasks.add(task)
             self._scratch_timer.start(100)
         elif task not in self._staged_tasks and self.scratch is None and self.diff is None:
@@ -4167,6 +4167,8 @@ class MainWindow(QMainWindow):
             # A loose component can be about to replace an assembly instance.
             # Keep the assembly framed when the Diff panel first appears.
             self.show_scratchpad(task, refit=not self.assembly)
+            if self.scratch:
+                self.scratch["animate"] = animate
 
     def _on_preview_changed(self, on: bool) -> None:
         self.stage_motion.stop()
@@ -4839,6 +4841,10 @@ class MainWindow(QMainWindow):
         from ..taskdiff import change_items
 
         self.diff_list.set_head(None, False)  # the diff bar has the title and Hide
+        old_items = self.diff_list.items
+        refresh = state.get("scratch") and previous.get("task") == state.get("task")
+        if not refresh:
+            self.stage_motion.stop()
         self.diff_list.set_items(change_items(spec), views=views)
         self.diff_list.setVisible(bool(self.diff_list.rows))
         self.diff_bar.set_scratchpad(bool(state.get("scratch")), compare=True)
@@ -4850,8 +4856,12 @@ class MainWindow(QMainWindow):
         self.diff_bar.set_versions(timeline, state.get("a"), state.get("b"))
         self.diff_bar.show()
         self.viewer.clear_selection()
+        if refresh:
+            self.stage_motion.rebind()
         self._apply_diff(fit=refit and not self.stage_motion.playing)
         if state.get("scratch"):
+            if self.scratch.pop("animate", False):
+                self.stage_motion.stage(previous if refresh else {}, old_items)
             self.statusBar().showMessage("Diff: Show me on a change or the agent's notes; Esc hides it", 6000)
         else:
             self.statusBar().showMessage("Review: Esc or Exit review returns to the model" if new_only else
@@ -4879,14 +4889,19 @@ class MainWindow(QMainWindow):
             return
         self.end_show_me()
         self.stage_motion.stop()
+        if key and self.diff["scope"] == "task":
+            lines = [c for it in self.diff_list.items for c in it["children"]
+                     if c["name"] and key in (it["key"], c["key"])]
+            if lines:
+                if not self.diff["spec"].get("additions_only"):
+                    self.diff["mode"] = "overlay"
+                    self.diff_bar.set_mode("overlay")
+                self.stage_motion.manual = True
+                if self.stage_motion.enqueue(lines):
+                    return
+                self.stage_motion.manual = False
         if self.diff.get("focus") == key:
             return
-        # A removed body has no After, and a new one has no Before.
-        if key and key.startswith("member:"):
-            kind = next((m["kind"] for it in self.diff_list.items for m in it["children"] if m["key"] == key), None)
-            if (self.diff["mode"], kind) in (("after", "removed"), ("before", "added")):
-                self.diff["mode"] = "overlay"
-                self.diff_bar.set_mode("overlay")
         self.diff["focus"] = key
         self.diff_list.set_focus(key)
         start = core.camera()
@@ -4909,7 +4924,7 @@ class MainWindow(QMainWindow):
     def set_diff_mode(self, mode: str) -> None:
         if self.diff is None or self.diff["spec"].get("additions_only"):
             return
-        self.stage_motion.stop()
+        self.stage_motion.stop(keep_selection=True)
         refit = (mode == "side") != (self.diff["mode"] == "side")
         self.diff["mode"] = mode
         self.diff_bar.set_mode(mode)
@@ -4938,6 +4953,7 @@ class MainWindow(QMainWindow):
             self.exit_diff()
 
     def exit_diff(self, keep_camera: bool = False) -> None:
+        self.stage_motion.stop()
         if self.markup_active():
             self.cancel_markup()  # the marks marked the diff's view
         core = self.viewer.core
@@ -5028,7 +5044,7 @@ class MainWindow(QMainWindow):
         keep = (self.showing_me or {}).get("key") or (self.diff or {}).get("focus")
 
         def again() -> None:
-            if keep and keep in self.diff_list.keys():
+            if keep and keep in self.diff_list.keys() and not self.stage_motion.selected:
                 self.diff_list.set_focus(None)
                 self._list_picked(keep)
 
@@ -5141,6 +5157,10 @@ class MainWindow(QMainWindow):
         spec = (self.diff or {}).get("spec") or {}
         bodies = spec.get("bodies") or []
         for key, it in ((i["key"], i) for i in self.diff_list.items):
+            for child in it["children"]:
+                if any(b < len(bodies) and bodies[b].get("part") == part for b in child["bodies"]):
+                    self._list_picked(child["key"])
+                    return
             if any(b < len(bodies) and bodies[b].get("part") == part for b in it.get("bodies") or []):
                 self.diff_list.set_focus(None)
                 self._list_picked(key)

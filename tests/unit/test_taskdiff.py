@@ -294,3 +294,30 @@ def test_non_geometric_edit_uses_staged_detail_or_saved_note(tmp_path):
         assert "Edge tolerance ±0.2 → ±0.1 mm" in child["text"]
         if key == "changes":
             entry["what"] = entry.pop("changes")[0]["what"]
+
+
+def test_joint_and_constraint_belong_to_the_part_even_without_a_move(tmp_path):
+    from gusset.taskdiff import playback_context, scene_of
+
+    before = asm([inst("plate"), inst("idler")], [])
+    after = asm([inst("plate"), dict(inst("idler"), placed_by="seat")], [joint("seat", "plate", "idler")])
+    after["annotations"] = {"constraints": [
+        {"name": "centre", "kind": "concentric", "refs": ["plate/face/1", "idler/face/1"],
+         "anchors": [["plate", [0, 0, 0]], ["idler", [0, 0, 0]]]}
+    ]}
+    assemblies = {"before": before, "after": after}
+    changes = assembly_changes(before, after)
+    for i, change in enumerate(changes, 1):
+        change.update(reason="Hold the idler on centre.", pin=i)
+    revision = {"rev": 1, "assembly": {"changes": changes},
+                "scene": {side: scene_of(a) for side, a in assemblies.items()},
+                "playback": playback_context(assemblies, {"idler"}, {"seat": [0, 1, 0]})}
+    spec = task_spec(tmp_path, {"id": "T-1", "revisions": [revision]})
+    row, = change_items(spec)
+    line, = row["children"]
+    assert line["name"] == "idler" and line["kind"] == "changed"
+    assert line["text"] == "idler · Changed"
+    assert line["joints"] == ["+ rigid joint plate↔idler"]
+    assert line["constraints"] == ["+ concentric centre: plate/face/1 ↔ idler/face/1"]
+    assert line["playback"]["direction"] == [0, 1, 0]
+    assert line["playback"]["after"]["joint"] == "seat"

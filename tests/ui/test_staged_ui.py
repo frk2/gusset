@@ -134,3 +134,56 @@ ASSEMBLY.rigid("ring_seat", frame("rail", "side_nx"), frame("ring", "seat"), off
     _call(qtbot, w, "show_me", title="Supports", views=[{"id": "seat", "parts": ["west"]}])
     assert w.scratchpad_record("T-1")["views"][0]["parts"] == ["west"]
     w.close()
+
+
+@pytest.mark.pr_ui
+def test_reopen_and_replay_diff_lines(qtbot, demo_project, fake_cli, monkeypatch):
+    """Reopening a saved review plays nothing until a click. Repeat the same turns and explanations."""
+    from PySide6.QtCore import Qt
+
+    monkeypatch.setenv("GUSSET_REDUCED_MOTION", "0")
+    w = open_window(qtbot, demo_project)
+    w.controller.tasks.start("Fit the gland")
+    qtbot.waitUntil(lambda: w.controller.preview_id == "T-1", timeout=30000)
+    reason = "Keep the cable gland clear of the mounting screws."
+    edits = [
+        ("bracket", "edit_part", dict(find="sm.hole(8.5,", replace="sm.hole(10.5,",
+                                     what="Widen the cable opening from 8.5 to 10.5 mm.")),
+        ("screw_2", "remove", dict(what="Remove screw_2, the 12 mm socket screw in the bracket.")),
+        ("short_screw", "place", dict(component="shcs/M5-0.8", choices={"length": 10}, title="Socket screw",
+                                      use="Clamp the bracket", intent="Secure the bracket", target="bracket/face/11",
+                                      comes_from="above", what="Seat short_screw, a 10 mm socket screw, in the bracket.")),
+    ]
+
+    def turn(name):
+        play = w.stage_motion
+        qtbot.waitUntil(lambda: play.current is not None, timeout=15000)
+        assert play.current.item.name == name and not play.queue
+        assert w.diff_bubble.isVisible() and reason in w.diff_bubble.toPlainText()
+        assert w.diff_list.focus == play.current.line["key"] == w.viewer.core.diff_spec["focus"]
+        return play.current.kind, play.current.direction, play.current.target, play.move
+
+    seen = {}
+    for name, tool, args in edits:
+        _call(qtbot, w, tool, name=name, reason=reason, **args)
+        seen[name] = turn(name)
+        qtbot.waitUntil(lambda: not w.stage_motion.playing, timeout=8000)
+    assert [value[0] for value in seen.values()] == ["changed", "removed", "join"]
+    _call(qtbot, w, "propose_task", title="Fit the gland", changes=[
+        {"part": "bracket" if name == "bracket" else "assembly", "what": args["what"], "why": reason}
+        for name, _, args in edits])
+    qtbot.waitUntil(lambda: bool(w.diff and w.diff["spec"].get("proposed")), timeout=30000)
+    w.close()
+    w = open_window(qtbot, demo_project)
+    w.show_task_diff("T-1")
+    qtbot.waitUntil(lambda: w.controller.preview_id == "T-1" and w.diff_list.isVisible(), timeout=30000)
+    assert not w.stage_motion.playing and not w.diff_bubble.isVisible()
+    for name, _, args in edits:
+        button = next(b for _, _, row in w.diff_list.rows for b in row.members
+                      if b.text.text().startswith(f"<b>{name}</b>"))
+        qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+        assert turn(name) == seen[name]
+        assert args["what"] in w.diff_bubble.toPlainText()
+    qtbot.keyClick(w.viewer, Qt.Key.Key_Escape)
+    assert not w.diff_bubble.isVisible() and not w.stage_motion.playing
+    w.close()

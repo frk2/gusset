@@ -1,7 +1,7 @@
 """The way a part comes in as it joins is the agent's to say (asked for by Faraz on 2026-12-10: "ask the agent to
 understand the part and give you this direction instead of codifying it"): a joint tool's ``comes_from`` (app/flyin.py
 ``parse_way``), kept with the task by the joint it makes (app/staged.py ``way_keys``, ``tasks.note_way``). And the
-parts a task's agent re-arranged, each with what moves with it (app/staged.py ``rearranged``: "do the fly join
+parts a task's agent re-arranged, each with what moves with it (taskdiff.py ``rearranged``: "do the fly join
 animation any time the agent calls joint or constrain")."""
 
 import math
@@ -9,7 +9,8 @@ import math
 import pytest
 
 from gusset.app.flyin import approach, parse_way
-from gusset.app.staged import moved_from, rearranged, relative, way_keys
+from gusset.app.staged import way_keys
+from gusset.taskdiff import moved_from, rearranged, relative
 
 HOME = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]  # the identity placement (12 floats, row major)
 

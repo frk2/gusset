@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -442,6 +443,126 @@ def _rel(task_dir: Path, name: str | None) -> str | None:
     return str(task_dir / name) if name else None
 
 
+MOVED_MM = 0.1  # a part re-placed less than this (and turned less than MOVED_DEG) did not move: no turn of its own
+MOVED_DEG = 0.1
+# what defines a joint, not its value: a change to any of these re-arranges what it places
+JOINT_KEYS = ("type", "a", "b", "offset", "offset_rotate", "flip")
+
+
+def _rows(placement: list[float]) -> list[list[float]]:
+    m = [float(x) for x in placement]
+    return [m[0:4], m[4:8], m[8:12]]
+
+
+def relative(parent: list[float], child: list[float]) -> list[float]:
+    """``child``'s placement in ``parent``'s coordinates (12 floats, row major, as the assembly gives them)."""
+    p, c = _rows(parent), _rows(child)
+    rt = [[p[j][i] for j in range(3)] for i in range(3)]  # a rigid placement's turn: its inverse is its transpose
+    out = []
+    for i in range(3):
+        row = [sum(rt[i][k] * c[k][j] for k in range(3)) for j in range(3)]
+        row.append(sum(rt[i][k] * (c[k][3] - p[k][3]) for k in range(3)))
+        out.extend(row)
+    return out
+
+
+def moved_from(old: list[float] | None, new: list[float] | None) -> bool:
+    """Whether a placement moved: more than ``MOVED_MM`` or turned more than ``MOVED_DEG``."""
+    if not old or not new or len(old) != 12 or len(new) != 12:
+        return False
+    a, b = _rows(old), _rows(new)
+    if math.dist([r[3] for r in a], [r[3] for r in b]) > MOVED_MM:
+        return True
+    # the angle of the turn between them, from the trace of a's turn transposed times b's
+    trace = sum(a[k][i] * b[k][i] for i in range(3) for k in range(3))
+    return math.degrees(math.acos(max(-1.0, min(1.0, (trace - 1) / 2)))) > MOVED_DEG
+
+
+def rearranged(before: dict[str, Any] | None, after: dict[str, Any] | None, skip: Iterable[str] = ()
+               ) -> dict[str, list[str]]:
+    """The parts a task's agent re-arranged from one build to the next (asked for by Faraz on 2026-12-10: "do the fly
+    join animation any time the agent calls joint or constrain, not just for new parts"): each one a joint, a
+    constraint or a position placed somewhere new takes a join turn, with the parts that hang on it and kept their
+    place on it (they move with it). Returns each such part -> those that move with it. Not one only a joint's value
+    moved (a hinge turned: its joint's motion, not a new place), not one that moved because a part it is joined to
+    changed shape, not the ground, and not ``skip`` (new parts, those in play)."""
+    if not before or not after or not before.get("ok") or not after.get("ok"):
+        return {}
+    skip = set(skip)
+    old = {i["name"]: i for i in before.get("instances") or [] if i.get("placement")}
+    new = {i["name"]: i for i in after.get("instances") or [] if i.get("placement")}
+    old_joints = {j.get("name"): j for j in before.get("joints") or []}
+    joints = {j.get("name"): j for j in after.get("joints") or []}
+    moved = [n for n, i in new.items() if n in old and moved_from(old[n]["placement"], i["placement"])]
+    moving = set(moved)
+    leaders: list[str] = []
+    rides: dict[str, str] = {}  # a part -> the moved part it hangs on and moves with
+    for n in moved:
+        inst = new[n]
+        by = inst.get("placed_by")
+        jd = joints.get(by) if by else None
+        if inst.get("ground"):
+            continue
+        if jd is None:  # constraints, a fixed position, floating: the agent placed it somewhere new
+            leaders.append(n)
+            continue
+        parent = jd.get("parent")
+        was = old_joints.get(by)
+        same = was is not None and all(was.get(k) == jd.get(k) for k in JOINT_KEYS) \
+            and old[n].get("placed_by") == by
+        if parent in moving and parent in old:
+            kept = not moved_from(relative(old[parent]["placement"], old[n]["placement"]),
+                                  relative(new[parent]["placement"], inst["placement"]))
+            if same or kept:
+                rides[n] = parent
+                continue
+        if not same:
+            leaders.append(n)  # a new or changed joint placed it
+    out: dict[str, list[str]] = {n: [] for n in leaders if n not in skip}
+    for n in rides:
+        top, seen = rides[n], {n}
+        while top in rides and top not in out and top not in seen:
+            seen.add(top)
+            top = rides[top]
+        if top in out and n not in skip:
+            out[top].append(n)
+    return out
+
+
+def playback_context(assemblies, affected, ways):
+    """Save the seat, approach and connections, even for a part that will be gone on reopen."""
+    from .app.flyin import joint_side
+
+    context = {}
+    for side, asm in assemblies.items():
+        if not asm or not asm.get("ok"):
+            continue
+        for inst in asm.get("instances", []):
+            name = inst["name"]
+            if name not in affected:
+                continue
+            joint = inst.get("placed_by")
+            entry = context.setdefault(name, {})
+            entry[side] = joint_side(asm, joint)
+            direction = ways.get(joint) or ways.get(name)
+            if direction:
+                entry["direction"] = direction
+            # Prefer the final connections. Departures retain the old ones.
+            entry["joints"] = {
+                j["name"]: j["name"] + " · " + _joint_text("added", j).removeprefix("+ ")
+                for j in asm.get("joints", []) if name in _sides(j)
+            }
+            entry["constraints"] = {
+                c["name"]: _annotation_text("constraint", "added", c, None).removeprefix("+ ")
+                for c in (asm.get("annotations") or {}).get("constraints", [])
+                if any(a[0] == name for a in c.get("anchors") or [])
+            }
+    for leader, riders in rearranged(assemblies["before"], assemblies["after"]).items():
+        if riders and leader in context:
+            context[leader]["riders"] = riders
+    return context
+
+
 def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> dict[str, Any]:
     """What the viewer needs to show a whole task's diff (``ViewerCore.set_diff`` with ``bodies``): each part the
     revision changed where the assembly puts it after the task (before it, for a deleted part), its added and
@@ -534,9 +655,14 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
             instance = c["name"] if c["kind"] in ("component", "moved") else None
         point = part_anchors.get(instance) if c["kind"] == "fastener" else None
         point = point or c.get("point")
+        if not point and c.get("instances"):
+            name = c["instances"][-1]
+            pose = (scene.get("after") or {}).get(name) or (scene.get("before") or {}).get(name)
+            if pose:
+                point = apply(pose.get("placement"), [0, 0, 0])
         if not point:
             extra.append((c.get("reason"), c["change"], c.get("detail") or c["text"]))
-        if point and (pin != "?" or not new_only or c.get("reason")):
+        elif pin != "?" or not new_only or c.get("reason"):
             side = "before" if c["change"] == "removed" else "after"
             source = ((scene.get(side) or {}).get(instance) or {}).get("source")
             key = c["id"] if pin == "?" else pin
@@ -599,7 +725,7 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
     bodies = [b for b in bodies if not b.get("replaced")]
     title = f"{task['id']} rev {r['rev']}"
     return {"task": task["id"], "rev": r["rev"], "title": title, "scope": "task", "bodies": bodies,
-            "extra": extra, "summary": r.get("summary"), "additions_only": new_only,
+            "playback": r.get("playback", {}), "extra": extra, "summary": r.get("summary"), "additions_only": new_only,
             "welds": weld_paths(task_dir, r.get("welds")),
             "pins": list(assembly_pins.values()), "notes": loose,
             "hide": sorted(hide), "hide_sources": sorted(hide_sources), "groups": groups, "parts": parts}
@@ -668,29 +794,26 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
             it["text"] = text
         return it
 
-    def member(it, kind, text, *, indices=(), targets=(), subjects=(), instances=()):
-        """One independent fly-in. Do not use the whole group's targets for a member."""
-        body = bodies[indices[0]] if indices else {}
-        child = {"kind": kind, "text": text, "subjects": list(subjects), "instances": list(instances),
-                 "targets": list(targets), "bodies": list(indices), "provenance": body.get("provenance", {}),
-                 "brep_hash": body.get("brep_hash"), "brep": body.get("after") or body.get("before"),
-                 "box": body.get("box")}
-        # A newly created screw and its fastener describe the same purchase. Keep the more
-        # specific placement text and the part's saved body, with one click target.
-        if body.get("replaces") and kind == "changed":
-            # A remapped joint belongs to the new instance. Keep the seat delta on its Added row.
-            for other in it["children"]:
-                if other["kind"] == "added" and other["bodies"] == child["bodies"]:
-                    other["text"] += " · " + text
-                    return
-        if kind in ("added", "removed") and indices:
-            for other in it["children"]:
-                if other["kind"] == kind and other["bodies"] == child["bodies"]:
-                    if not body.get("replaces"):
-                        other["text"] = text
-                    return
-        if child not in it["children"]:
-            it["children"].append(child)
+    def member(it, kind, text, *, name="", indices=(), targets=(), instances=(), notes=(), info=None):
+        """Merge all evidence for one part within this purpose. Keep separate instances of a shared source."""
+        body = bodies[indices[0]] if indices else info or {}
+        children = it["children"]
+        child = next((c for c in children if name and c["name"] == name), None)
+        if child is None:
+            child = {"name": name, "kind": kind, "text": text, "subjects": [name] if name else [],
+                     "instances": list(instances), "targets": [], "bodies": [], "notes": [],
+                     "provenance": body.get("provenance", {}), "brep_hash": body.get("brep_hash"),
+                     "brep": body.get("after") or body.get("before"), "box": body.get("box")}
+            children.append(child)
+        elif kind in ("added", "removed") and child["kind"] == "changed":
+            child.update(kind=kind, text=text)
+        elif "→" in text and "→" not in child["text"] and child["kind"] == "changed":
+            child["text"] = text
+        for field, values in (("targets", targets), ("bodies", indices), ("notes", notes), ("instances", instances)):
+            for value in values:
+                if value is not None and value != "" and value not in child[field]:
+                    child[field].append(value)
+        return child
 
     for i, b in enumerate(bodies):
         pins = b.get("pins") or []
@@ -718,8 +841,12 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
                 target = it["targets"][-1]
                 if b.get("box") and not target["boxes"]:
                     target["boxes"] = [b["box"]]
+                note = pin.get("text")
+                if note == b["part"] or (note and any(f.startswith(note) for f in fields)):
+                    note = None
+                description = b.get("what") if not pin.get("reason") or pin["reason"] == b.get("reason") else None
                 member(it, kind, " · ".join([title, *fields]), indices=[i], targets=[target],
-                       subjects=[name] if b.get("instance") else [])
+                       name=name, notes=[description, note, *fields])
             if i not in it["bodies"]:
                 it["bodies"].append(i)
             if b.get("additions_only") and b.get("instance") and b["instance"] not in it["subjects"]:
@@ -728,25 +855,44 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
         it = item(str(pin["label"]), pin.get("text", ""),
                   pin.get("reason") or pin.get("why"))
         for c in pin.get("members", []):
-            name = c.get("screw") or c.get("subject") or c.get("placed")
-            text = (c.get("detail") or c["text"]).removeprefix("+ ").removeprefix("− ")
-            if c["kind"] == "joint" and c["change"] == "changed":
-                text = text.replace(" changed: ", " · ", 1)
-            if name and name not in text:
-                text = f"{name} · {text}"
-            if c.get("moves"):
-                text = text.partition(" (moves ")[0]
-            for part in [name, *(n for n in c.get("moves", []) if n != name)]:
-                primary = part == name
-                kind = change_kind(c["change"]) if primary else "changed"
-                indices = [i for i, b in enumerate(bodies) if part and b.get("instance") == part
-                           and not b.get("ghost") and b.get("before" if kind == "removed" else "after")]
+            names = c.get("instances") or []
+            owner = c.get("screw") or c.get("subject") or c.get("placed")
+            if not owner:
+                # A constraint may only mention the ends. Prefer the part already in this
+                # group, then the moving end, then the last end (usually away from ground).
+                owner = next((m["name"] for m in it["children"] if m["name"] in names), None)
+                owner = owner or next(iter(c.get("moves", [])), None) or (names[-1] if names else "")
+            for part in dict.fromkeys([owner, *c.get("moves", [])]):
+                indices = [i for i, b in enumerate(bodies) if part and b.get("instance") == part and not b.get("ghost")]
+                body = bodies[indices[0]] if indices else {}
+                if body.get("status") == "added" or (body.get("added") and not body.get("before")):
+                    kind = "added"
+                elif body.get("before") and not body.get("after"):
+                    kind = "removed"
+                else:
+                    kind = "changed"
                 target = {"body": None, "points": [c.get("point")], "boxes": []}
-                if indices and bodies[indices[0]].get("box"):
-                    target = {"body": indices[0], "points": [], "boxes": [bodies[indices[0]]["box"]]}
-                detail = text if primary else c.get("placements", {}).get(part, part)
-                member(it, kind, detail, indices=indices, targets=[target],
-                       subjects=[part] if part else [], instances=[] if part else c["instances"])
+                if body.get("box"):
+                    target = {"body": indices[0], "points": [], "boxes": [body["box"]]}
+                detail = c.get("detail") or c["text"]
+                if part != owner:
+                    detail = c.get("placements", {}).get(part, detail)
+                brief = detail.partition(" (moves ")[0].replace(" changed: ", " · ", 1)
+                if part:
+                    if "→" in brief:
+                        brief = brief.split(" · ", 1)[-1].split(": ", 1)[-1]
+                    elif c["kind"] == "dimension":
+                        brief = brief.partition(c["name"])[2].strip()
+                    else:
+                        brief = kind.capitalize()
+                    brief = f"{part} · {brief}"
+                child = member(it, kind, brief, name=part, indices=indices, targets=[target],
+                               instances=names if c["kind"] == "constraint" or not part else [],
+                               info=c.get("parts", {}).get(part),
+                               notes=[c.get("what"), pin.get("text"), detail, c.get("placements", {}).get(part)])
+                if c["kind"] in ("joint", "fastener", "constraint"):
+                    field = "constraints" if c["kind"] == "constraint" else "joints"
+                    child.setdefault(field, {})[c["name"]] = c["text"]
         it["kinds"] += pin.get("kinds") or [change_kind(pin.get("side"))]
         it["targets"].append({"body": None, "points": pin.get("points") or [pin["point"]], "boxes": []})
         for key in ("subjects", "instances"):
@@ -780,7 +926,11 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
             it["label"] = str(n)
     for it in out:
         for i, child in enumerate(it["children"]):
-            child.update(key=f"member:{it['key']}:{i}", label=it["label"])
+            saved = spec.get("playback", {}).get(child["name"], {})
+            child.update(key=f"member:{it['key']}:{i}", label=it["label"], reason=it["reason"], playback=saved)
+            for field in ("joints", "constraints"):
+                edits = child.get(field, {})
+                child[field] = list((saved.get(field, {}) | edits).values())
     return out
 
 

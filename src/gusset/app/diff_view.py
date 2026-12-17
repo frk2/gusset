@@ -8,7 +8,7 @@ import html
 import re
 from typing import Any
 
-from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QSlider,
+    QTextBrowser,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -34,6 +35,8 @@ MODES = (("overlay", "Overlay"), ("side", "Side by side"), ("before", "Before"),
 STYLE = """
 QWidget#diffBar { background: $accent_tint; border-bottom: 1px solid $accent_soft; }
 QWidget#diffBar QLabel { background: transparent; font-size: 12px; }
+QTextBrowser#diffBubble { background: $surface_alt; color: $text; border: 1px solid $border;
+                         border-radius: 10px; padding: 9px; font-size: 13px; }
 QFrame#diffList { background: $surface_alt; border: none; border-left: 1px solid $border_soft; }
 QFrame#diffList QLabel#diffCount { color: $mute; font-size: 11px; background: transparent; }
 QFrame#diffList QLabel#diffListTitle { color: $text; font-size: 12px; background: transparent; }
@@ -334,6 +337,79 @@ def made_by(provenance: dict[str, Any] | None) -> str:
     return ""
 
 
+def brief(child):
+    """One short edit. The full measurements and wording stay in the bubble."""
+    if not child.get("name"):
+        return child["text"]
+    if child["kind"] != "changed":
+        return child["kind"].capitalize()
+    words = child["text"].partition(" · ")[2] or "Changed"
+    parts = words.split(" · ")
+    first = next((p for p in parts if "→" in p), parts[0])
+    return first if len(first) <= 52 else first[:49].rstrip() + "…"
+
+
+class DiffBubble(QTextBrowser):
+    """A scrollable explanation above the status bar, out of the camera's way."""
+
+    def __init__(self, window):
+        super().__init__(window, objectName="diffBubble")
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAccessibleName("Part details")
+        self.hide()
+        window.installEventFilter(self)
+
+    def eventFilter(self, obj, event):  # noqa: N802
+        if obj is self.parentWidget() and event.type() == QEvent.Type.Resize and self.isVisible():
+            self._place()
+        return super().eventFilter(obj, event)
+
+    def _place(self):
+        window = self.parentWidget()
+        width = min(354, window.width() - 24)
+        self.document().setTextWidth(width - 40)
+        height = min(int(window.height() * 0.43), int(self.document().size().height()) + 26)
+        self.setGeometry(12, window.height() - window.statusBar().height() - height - 12, width, height)
+
+    def explain(self, child, *, refresh=False):
+        scroll = self.verticalScrollBar().value() if refresh else 0
+        prov = child["provenance"]
+        order = (prov.get("library") or {}).get("order_as") or {}
+        number = prov.get("part_number") or order.get("part_number")
+        vendor = made_by(prov).removeprefix("Catalog part · from ")
+        if number:
+            vendor = vendor.removesuffix(f" {number}")
+        size = details_of(prov)
+        if not size and prov.get("spec"):
+            size = " · ".join(f"{k} {v}" for k, v in prov["spec"].items() if v is not None and v != "")
+        if not size and child.get("box"):
+            lo, hi = child["box"]
+            size = " × ".join(f"{b - a:.4g}" for a, b in zip(lo, hi, strict=True)) + " mm"
+        name = child["name"] or child["text"]
+        color = srgb_hex(CURRENT.diff[child["kind"]])
+        lines = [f'<b style="font-size:15px">{_wrap(name)}</b> &nbsp;'
+                 f'<b style="color:{color}">{child["kind"].capitalize()}</b>']
+        info = " · ".join(str(x) for x in (number, vendor, size) if x)
+        if info:
+            lines.append(f'<span style="color:{CURRENT.mute}">{_wrap(info)}</span>')
+        seen = {name, child["reason"], *child["joints"], *child["constraints"]}
+        for note in [prov.get("description"), *child["notes"]]:
+            if note and note not in seen and not note.startswith(("New component ", "New part ")):
+                lines.append(_wrap(note))
+                seen.add(note)
+        if child["reason"]:
+            lines.append("<b>Why</b> &nbsp;" + _wrap(child["reason"]))
+        for key in ("joints", "constraints"):
+            if child[key]:
+                lines.append(f"<b>{key.capitalize()}</b><br>" + "<br>".join(map(_wrap, child[key])))
+        self.setHtml("".join(f'<p style="margin:0 0 5px">{line}</p>' for line in lines))
+        self._place()
+        self.verticalScrollBar().setValue(scroll)
+        self.show()
+        self.raise_()
+
+
 class _Member(QPushButton):
     """One part or assembly edit, with its own fly-in independent of the group."""
 
@@ -366,18 +442,12 @@ class _Member(QPushButton):
             self.picture.setPixmap(crosshair_icon(15, self.devicePixelRatioF(), CURRENT.show).pixmap(15, 15))
         self.text = _words()
         color = srgb_hex(CURRENT.diff[child["kind"]])
-        words = f'<b style="color:{color}">{child["kind"].capitalize()}</b> {_wrap(child["text"])}'
-        size = details_of(prov)
-        if not size and child["box"]:
-            lo, hi = child["box"]
-            size = " × ".join(f"{b - a:.4g}" for a, b in zip(lo, hi, strict=True)) + " mm"
-        vendor = made_by(prov).removeprefix("Catalog part · from ")
-        info = " · ".join(x for x in (vendor, size) if x)
-        if info:
-            words += f'<br><span style="color:{CURRENT.mute}">{_wrap(info)}</span>'
+        name = child.get("name")
+        words = f"<b>{_wrap(name)}</b> · " if name else ""
+        words += f'<span style="color:{color}">{_wrap(brief(child))}</span>'
         self.text.setText(words)
         layout.addWidget(self.text, 1)
-        self.setToolTip("Fly to " + child["text"])
+        self.setToolTip("Replay " + child["text"])
 
 
 class _Row(QWidget):
@@ -530,8 +600,8 @@ class DiffList(QFrame):
     def _pill(self, key: str) -> None:
         item = next((i for k, i, _ in self.rows if k == key), None)
         if item is not None:
-            if self.list.currentItem() is item and key != self.focus:
-                self._current(item)
+            if self.list.currentItem() is item:
+                self.picked.emit(key)
             else:
                 self.list.setCurrentItem(item)
 
@@ -594,8 +664,8 @@ class DiffList(QFrame):
             self.count.setText(f"{total} {what}{'s' if total != 1 else ''}" if total else "Nothing staged yet")
         self.all.setText("All changes" if self.items else "Back")
         self.all.setVisible(at is not None)
-        self.hint.setText("Esc: back · ↑ ↓ step" if at is not None else "Show me: glide there, the rest see-through"
-                          " · ↑ ↓ step")
+        self.hint.setText("Esc to go back · ↑ ↓ step" if at is not None else
+                          "Click a part to replay · ↑ ↓ step" if self.items else "Show me · ↑ ↓ step")
         views = {f"view:{v['id']}": v for v in self.views}
         changes = {it["key"]: it for it in self.items}
         full = max(120, self.list.width() - self.list.verticalScrollBar().sizeHint().width())
@@ -608,7 +678,10 @@ class DiffList(QFrame):
                     text += f'<br><span style="color:{CURRENT.mute}">{_wrap(v["text"])}</span>'
             else:
                 it = changes[key]
-                text = _wrap(it.get("reason") or it["text"] or KIND_WORD.get(it["kind"], ""))
+                reason = it.get("reason") or it["text"] or KIND_WORD.get(it["kind"], "")
+                if row.members and len(reason) > 68:
+                    reason = reason[:65].rsplit(" ", 1)[0] + "…"
+                text = _wrap(reason)
                 if row.members:
                     text = f"<b>{text}</b>"
             row.text.setText(text)

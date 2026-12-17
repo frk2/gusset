@@ -4164,7 +4164,9 @@ class MainWindow(QMainWindow):
             self._scratch_timer.start(100)
         elif task not in self._staged_tasks and self.scratch is None and self.diff is None:
             self._staged_tasks.add(task)
-            self.show_scratchpad(task)
+            # A loose component can be about to replace an assembly instance.
+            # Keep the assembly framed when the Diff panel first appears.
+            self.show_scratchpad(task, refit=not self.assembly)
 
     def _on_preview_changed(self, on: bool) -> None:
         self.stage_motion.stop()
@@ -4989,7 +4991,7 @@ class MainWindow(QMainWindow):
             return bool(self.scratchpad_record(owner))
         return tasks is not None and tasks.is_open(owner)
 
-    def show_scratchpad(self, owner: str, then=None) -> None:
+    def show_scratchpad(self, owner: str, then=None, *, refit: bool = True) -> None:
         """Show an agent's scratchpad: a task's staged changes coloured as a diff (green added, red removed, orange
         changed) with the rest of its staged model around them, or the project for the main agent's; the Show me's
         of both in the list beside the viewport. ``then`` runs once it is shown."""
@@ -5010,7 +5012,7 @@ class MainWindow(QMainWindow):
         if self.controller.preview_id != owner:
             self.controller.set_preview(owner)
         self.controller.run_async(self.controller.scratch_spec, owner, busy=f"Comparing what {owner} staged…",
-                                  on_done=lambda spec: self._show_scratch(scratch, spec, then))
+                                  on_done=lambda spec: self._show_scratch(scratch, spec, then, refit=refit))
 
     def refresh_scratchpad(self) -> None:
         """The shown scratchpad again (its agent staged more, wrote its Show me's again, or proposed), keeping the

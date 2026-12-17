@@ -91,7 +91,9 @@ def test_a_changed_part_draws_itself_and_a_new_part_is_its_own_entry():
     spin = next(c for c in changes if c["name"] == "spin")
     assert [b["instance"] for b in spin["bodies"]] == ["shaft"]  # the knob's own entry draws it
     assert not any(c["name"] == "washer" for c in changes)  # the new part's entry shows it, all green
-    assert assembly_changes(BEFORE, {"ok": False}) == [] and assembly_changes(None, AFTER) == []
+    assert assembly_changes(BEFORE, {"ok": False}) == []
+    first = assembly_changes(None, AFTER)
+    assert first and {c["change"] for c in first} == {"added"}
 
 
 def test_numbers_follow_the_parts_notes_and_names_pick_the_note():
@@ -198,7 +200,7 @@ def test_a_changed_join_is_a_joint_change():
     b = asm([inst("plate", kind="part"), inst("block", kind="part")], [after])
     changes = assembly_changes(a, b)
     assert [(c["kind"], c["change"], c["text"]) for c in changes] == [
-        ("joint", "changed", "seat changed: held fastened by screw_1")]
+        ("joint", "changed", "seat changed: held unassigned → fastened by screw_1")]
 
 
 def test_a_screw_removed_with_its_fastener_does_not_change_its_joint():

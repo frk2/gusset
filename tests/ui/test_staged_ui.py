@@ -64,6 +64,7 @@ def test_lock_down_plays_exit_then_join(qtbot, tmp_path, step_files, fake_cli, m
     assert [c["kind"] for c in entries] == ["added"]
     assert "replaces pump" in entries[0]["text"]
     assert w.viewer.core.context.IsDisplayed(w.viewer.core.ais["pump"])
+    assert w.viewer.rect().contains(w.viewer.point_to_widget("pump", (0, 0, 0)))
     w.set_diff_mode("before")
     assert any(side == "before" for _, _, _, side, *_ in w.viewer.core.diff_bodies)
     w.close()

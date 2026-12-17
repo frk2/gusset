@@ -121,7 +121,7 @@ class OCCViewerWidget(QWidget):
         # OCCT draws into a native window of its own. Only its ancestors need one too: by default Qt also gave every
         # sibling of the viewport and of each ancestor its own (the docks, toolbar, menu and status bars, the bars over
         # the viewport), and as the window opened each one's resize and expose took 10-25 ms, a third of a second in
-        # all. Nothing overlaps the viewport, so they paint as ordinary widgets.
+        # all. Only the overlapping Diff explanation also requests a native window.
         QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_DontCreateNativeWidgetSiblings)
         self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow)
         self.setAttribute(Qt.WidgetAttribute.WA_PaintOnScreen)

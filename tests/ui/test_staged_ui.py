@@ -160,6 +160,8 @@ def test_reopen_and_replay_diff_lines(qtbot, demo_project, fake_cli, monkeypatch
         qtbot.waitUntil(lambda: play.current is not None, timeout=15000)
         assert play.current.item.name == name and not play.queue
         assert w.diff_bubble.isVisible() and reason in w.diff_bubble.toPlainText()
+        # When the explanation overlaps OCCT, it needs its own native window to stay on top.
+        assert w.diff_bubble.testAttribute(Qt.WidgetAttribute.WA_NativeWindow)
         assert w.diff_list.focus == play.current.line["key"] == w.viewer.core.diff_spec["focus"]
         return play.current.kind, play.current.direction, play.current.target, play.move
 

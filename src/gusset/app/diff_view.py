@@ -354,6 +354,9 @@ class DiffBubble(QTextBrowser):
 
     def __init__(self, window):
         super().__init__(window, objectName="diffBubble")
+        # The native OCCT viewport would otherwise paint over longer explanations
+        # where they extend above the bottom dock, even after raise_().
+        self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setAccessibleName("Part details")
@@ -404,9 +407,9 @@ class DiffBubble(QTextBrowser):
             if child[key]:
                 lines.append(f"<b>{key.capitalize()}</b><br>" + "<br>".join(map(_wrap, child[key])))
         self.setHtml("".join(f'<p style="margin:0 0 5px">{line}</p>' for line in lines))
+        self.show()  # lay out the text with the actual font and padding on the first turn
         self._place()
         self.verticalScrollBar().setValue(scroll)
-        self.show()
         self.raise_()
 
 

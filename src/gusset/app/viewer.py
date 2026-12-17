@@ -3213,6 +3213,9 @@ class ViewerCore:
         keeps only an empty, closed core."""
         if self.closed:
             return
+        # RemoveAll can release the grid shader before OCCT makes this view current in Remove().
+        # Activate it while the native window still exists, even if Qt or a report drew last.
+        self.view.View().GlWindow().Activate()
         self.diff_callouts.clear()
         self.guide_overlay.clear()
         self.markup.close()
@@ -3220,6 +3223,11 @@ class ViewerCore:
         self.view.Remove()
         self.__dict__.clear()
         self.closed = True
+        # Destroying the current context clears the shared shader manager's context. Another view
+        # may remove presentations (or close) before its next redraw, so bind a live context now.
+        remaining = ViewerCore._driver.GetSharedContext()
+        if remaining is not None:
+            remaining.MakeCurrent()
 
     def project(self, name: str, xyz) -> tuple[int, int]:
         """Pixel position (physical pixels) of a point given in a component's own coordinates (``name`` empty: in

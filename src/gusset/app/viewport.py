@@ -147,7 +147,7 @@ class OCCViewerWidget(QWidget):
         self._part: tuple[str, list[float]] | None = None  # a Ctrl-press on a component: it and the point grabbed
         self.part_drag = True  # whether a Ctrl-drag moves a component (the window turns it off while it cannot)
         self._glide: QVariantAnimation | None = None
-        self.took_camera = 0  # how often the user pressed in the view or scrolled it (app/incoming.py reads it)
+        self.took_camera = 0  # how often the user pressed in the view or scrolled it (app/staged.py reads it)
         # the last datum, reference, dimension or constraint selected (Delete deletes it), or None
         self.selected_annotation: str | None = None
 
@@ -735,7 +735,7 @@ class OCCViewerWidget(QWidget):
         if self.markup_held():
             return
         self.stop_glide()  # the user takes the camera
-        self.took_camera += 1  # a guided assembly's camera moves stop for the part it shows (app/incoming.py)
+        self.took_camera += 1  # staged camera moves stop for the part it shows (app/staged.py)
         self._press = event.position().toPoint()
         self._button = event.button()
         self._dragging = False

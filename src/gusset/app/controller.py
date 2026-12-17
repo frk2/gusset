@@ -9,7 +9,7 @@ import time
 import traceback
 from collections.abc import Callable
 from concurrent.futures import Future
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
@@ -18,15 +18,15 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
 
 from ..activity import LOG
 from ..agent.control import ControlServer
-from ..history import stage_reason
+from ..history import stage_reason, stage_what
 from ..kernel.client import KernelClient
 from ..scratchpad import MAIN, ScratchpadError, Scratchpads, agent_key
 from ..service import ProjectService, ServiceError
 from ..taskdiff import TASK_ID
 from ..tasks import DISPATCH_TOOLS, PROJECT_TOOLS, TASK_TOOLS, TaskError, TaskManager, is_mutating
 from .flyin import parse_way
-from .incoming import USE_TOOLS, WAY_TOOLS, change_words, group_contents, join_group, named_in, needs_way, way_keys
 from .scene import items_from_results, prepare_scene
+from .staged import WAY_TOOLS, needs_way, way_keys
 
 AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "dfm", "export", "materials",
                "define_material", "list_assembly", "joint_frames", "add_component", "add_joint", "edit_joint",
@@ -105,7 +105,7 @@ class AppController(QObject):
     taskMessage = Signal(str, str, str)
     # an agent wrote or released its scratchpad: "main" or a task id, and the record (None: released)
     scratchpadChanged = Signal(str, object)
-    # a task agent's change landed in its sandbox: the task id and a line saying what it did (the viewport's ticker)
+    # a task agent's change landed in its sandbox: the task id and the tool
     agentChanged = Signal(str, str)
 
     def __init__(self, parent: QObject | None = None):
@@ -398,8 +398,7 @@ class AppController(QObject):
                                    "agent for a new task.")
             tasks.sandbox(owner)  # built once here if the task was restored from a previous session
         try:
-            return pads.write(owner, args.get("title") or "", args.get("views"),
-                              groups=tasks.join_groups(owner) if owner != MAIN else [])
+            return pads.write(owner, args.get("title") or "", args.get("views"))
         except ScratchpadError as exc:
             raise ServiceError(str(exc)) from exc
 
@@ -451,25 +450,27 @@ class AppController(QObject):
         else:
             self._publish_results(event)
 
-    def _publish_results(self, event: dict[str, Any]) -> None:
+    def _publish_results(self, event: dict[str, Any], staged: str | None = None) -> None:
         source = event["source"]
         self._last_event[source] = event
         if source == self.shown_source:
-            self.resultsReady.emit(event)
+            # Never replay a staging animation when revisiting a cached scene.
+            self.resultsReady.emit(dict(event, staged=staged) if staged else event)
 
     @contextmanager
-    def _defer_results(self, *, last_only: bool = False):
-        """A placing tool's solves run before it returns the joint names for comes_from. Keep this call's
-        scenes off the preview until directions and group words are saved. For grouped calls a catalog build
-        before the new instance exists must not play its own arrival. Other workers publish independently."""
+    def _defer_results(self, tool: str):
+        """Publish one solved scene per edit, after directions are saved. On error show
+        the restored scene without playing any intermediate solves."""
         pending = []
         token = self._pending_results.set(pending)
+        staged = None
         try:
             yield
+            staged = tool
         finally:
             self._pending_results.reset(token)
-            for event in (pending[-1:] if last_only else pending):  # include the restored scene when a tool rolls back
-                self._publish_results(event)
+            if pending:
+                self._publish_results(pending[-1], staged)
 
     def _on_bridge(self, kind: str, payload: dict[str, Any]) -> None:
         {"proposed": self.bridgeProposed, "applied": self.bridgeApplied, "state": self.bridgeState}[kind].emit(payload)
@@ -535,8 +536,10 @@ class AppController(QObject):
 
     def _agent_call(self, tool: str, args: dict[str, Any]) -> Any:
         """Reject older clients before opening or changing a task, even if they bypass the MCP schema."""
-        if is_mutating(tool, args) and not args.get("reason"):
-            raise ServiceError(f"{tool} needs a reason. Explain why the change is needed.")
+        from ..tasks import staging_error
+
+        if error := staging_error(tool, args):
+            raise ServiceError(error)
         return self.call_tool(tool, args)
 
     def call_tool(self, tool: str, args: dict[str, Any]) -> Any:
@@ -553,8 +556,8 @@ class AppController(QObject):
         t0 = time.perf_counter()
         args = dict(args)
         reason = args.pop("reason", None)
-        if reason is None:  # internal guided-assembly calls already name their purpose
-            reason = args.get("intent")
+        what = args.pop("what", None)
+        detail = stage_what.set(" ".join(what.split()) if isinstance(what, str) else "")
         token = stage_reason.set(" ".join(reason.split()) if isinstance(reason, str) else "")
         try:
             if reason is not None and not stage_reason.get() and is_mutating(tool, args):
@@ -570,6 +573,7 @@ class AppController(QObject):
             LOG.info("agent", f"{what} ({_took(t0)})")
             return out
         finally:
+            stage_what.reset(detail)
             stage_reason.reset(token)
             LOG.set_now(key, None)
 
@@ -577,13 +581,14 @@ class AppController(QObject):
         args = dict(args)
         agent = args.pop("_agent", None) or None
         agent = self.agent_alias.get(agent, agent) if agent else None  # a spare task agent: the task that took it
-        # a new part's plain-English name and what it does: its bubble in the guided assembly (app/incoming.py)
-        use = args.pop("use", None) if tool in USE_TOOLS else None
-        title = args.pop("title", None) if tool in USE_TOOLS else None
-        # the way the part a joint places comes in, from the agent's understanding of it (app/flyin.py parse_way)
+        # Ignore the presentation fields of older agents. set_part_geometry still takes use.
+        if tool in {"new_part", "place", "add_component", "new_mock", "import_part_step", "vendor_fetch_cad", "import_step"}:
+            args.pop("title", None)
+            args.pop("use", None)
+        if tool not in ("collect_group", "place_group"):
+            args.pop("intent", None)
+            args.pop("together", None)
         comes_from = args.pop("comes_from", None) if tool in WAY_TOOLS else None
-        intent = args.pop("intent", None) if tool in WAY_TOOLS | USE_TOOLS else None
-        together = args.pop("together", None) if tool in WAY_TOOLS | USE_TOOLS else None
         self.toolCalled.emit(tool)
         service = self.project_service
         if service is None:
@@ -592,9 +597,16 @@ class AppController(QObject):
         if tool == "show_me":
             return self._scratchpad_tool(args, agent)
         if tool in TASK_TOOLS or tool in DISPATCH_TOOLS or tool == "use_part_option":
-            out = self._task_tool(tool, args, agent)
+            if tool == "use_part_option":
+                with self._defer_results(tool):
+                    out = self._task_tool(tool, args, agent)
+            else:
+                out = self._task_tool(tool, args, agent)
             if tool == "use_part_option" and tasks is not None:
-                tasks.note_drawn(agent if agent != DISPATCHER else tasks.open_id)
+                tid = agent if agent != DISPATCHER else tasks.open_id
+                tasks.note_drawn(tid)
+                if tid:
+                    self._report(self.agentChanged, tid, tool)
             return out
         mine = agent if agent and agent != DISPATCHER else None
         if mine and tasks is not None and not tasks.is_open(mine):
@@ -618,21 +630,15 @@ class AppController(QObject):
                 tid = mine or tasks.open_id
                 if tool in ("collect_group", "place_group"):
                     try:
-                        with self._defer_results(last_only=True):
+                        with self._defer_results(tool):
                             out = self._replacement_group(tool, args, service, tid)
                     except ValueError as exc:
                         raise ServiceError(str(exc)) from exc
                     finally:
                         tasks.note_drawn(tid)
-                    self._report(self.agentChanged, tid, out["intent"])
+                    if tool == "place_group" or tasks.changed_files(tid):
+                        self._report(self.agentChanged, tid, tool)
                     return out
-                missing = [k for k, v in (("title", title), ("use", use)) if not str(v or "").strip()]
-                if tool in USE_TOOLS and missing:  # decided with Faraz on 2026-12-09 (guided assembly, Q3 A)
-                    raise ServiceError(
-                        f"{tool} needs {' and '.join(f'`{k}`' for k in missing)}: `title`, the part's plain-English "
-                        "name (\"Lead screw end bearing\"), and `use`, what it does in this design (\"holds the lead "
-                        "screw's free end so it spins true\"). The user watches each part join the assembly with them. "
-                        "Call it again with both.")
                 if comes_from in (None, "", []) and needs_way(tool, args):  # decided with Faraz on 2026-12-10
                     raise ServiceError(
                         f"{tool} needs `comes_from`: the way the part it places or moves comes in as the user watches "
@@ -644,11 +650,6 @@ class AppController(QObject):
                     ways = {}
                     per_instance = tool == "lock_mock" and isinstance(comes_from, dict)
                     way = None if per_instance else parse_way(comes_from)
-                    group = None
-                    if tool == "add_component" and int(args.get("count", 1)) > 1 and together is None:
-                        raise ValueError("For repeated instances give `intent` and `together` with every instance name.")
-                    if needs_way(tool, args) or together is not None:
-                        group = join_group(tool, args, intent, together, service.assembly, tasks.join_groups(tid))
                     if tool == "lock_mock":
                         names = [i["name"] for i in (service.assembly or {}).get("instances", [])
                                  if i["source"] == args["part"]]
@@ -658,30 +659,20 @@ class AppController(QObject):
                 except ValueError as exc:
                     raise ServiceError(str(exc)) from exc
                 try:
-                    with self._defer_results(last_only=bool(together)) if way or group or title else nullcontext():
+                    with self._defer_results(tool):
                         out = self._call_service(tool, args, service, agent=mine)
                         if tid and tool in ("skill_save", "skill_remove", "add_maker"):
                             key = "maker:" + out["maker"]["id"] if tool == "add_maker" else "skill:" + args["name"]
-                            tasks.note_reason(tid, key, stage_reason.get() or change_words(tool, args, out))
+                            tasks.note_reason(tid, key, stage_reason.get() or tool, stage_what.get() or tool)
                         if tid and ways:
                             for n, direction in ways.items():
                                 tasks.note_way(tid, [out["placed_by"].get(n, n)], direction)
                         if tid and way is not None:
                             tasks.note_way(tid, way_keys(tool, args, out), way)
-                        if tid and (use or title):
-                            tasks.note_use(tid, named_in(args, out), str(use or ""), str(title or ""))
-                        if tid and group and not group["parts"] and out.get("placed"):
-                            placed = out["placed"]
-                            group.update(parts=[placed], mates={placed: (out.get("joint") or {}).get("target", "")})
-                        if tid and group and group["parts"]:
-                            if tool in ("vendor_fetch_cad", "import_step") and out.get("component"):
-                                group.setdefault("sources", []).append(out["component"])
-                            contents = group_contents(group["parts"], service.assembly or {}, tasks.uses(tid))
-                            tasks.note_group(tid, dict(group, contents=contents))
                 finally:
                     tasks.note_drawn(tid)
                 if tid:
-                    self._report(self.agentChanged, tid, change_words(tool, args, out))
+                    self._report(self.agentChanged, tid, tool)
                 return out
         return self._call_service(tool, args, service, agent=mine)
 
@@ -691,7 +682,7 @@ class AppController(QObject):
         intent = " ".join((args.get("intent") or "").split())
         if not intent:
             raise ServiceError("Give the group's shared intent")
-        groups = tasks.join_groups(tid)
+        groups = tasks.replacement_plans(tid)
         group = next((g for g in groups if g["intent"] == intent and "replacements" in g), None)
         if tool == "collect_group":
             members = args.get("members")
@@ -703,8 +694,8 @@ class AppController(QObject):
                 raise ServiceError("Use lock_mock or place for one instance")
             items = members | extras
             for part, member in items.items():
-                if not isinstance(member, dict) or not all(str(member.get(k) or "").strip() for k in ("title", "use")):
-                    raise ServiceError(f"{part} needs title and use")
+                if not isinstance(member, dict):
+                    raise ServiceError(f"{part} needs a vendor part_number or an existing component")
                 if bool(member.get("part_number")) == bool(member.get("component")):
                     raise ServiceError(f"{part} needs a vendor part_number or an existing component")
             if any(g is not group and set(seats).intersection(g["parts"]) for g in groups):
@@ -720,15 +711,14 @@ class AppController(QObject):
                     failed[part] = str(exc)
                     continue
                 collected[part] = item
-                tasks.note_use(tid, [item["component"]], member["use"], member["title"])
             replacements = {part: item["component"] for part, item in collected.items()}
-            tasks.note_group(tid, {"intent": intent, "parts": list(seats), "replacements": replacements,
+            tasks.note_plan(tid, {"intent": intent, "parts": list(seats), "replacements": replacements,
                                    "extras": list(extras), "sources": list(replacements.values()),
                                    "missing": list(failed)})
             return {"intent": intent, "instances": seats, "collected": collected, "failed": failed,
                     "next": "Retry collect_group with the corrected list" if failed else
                             "Call place_group once with comes_from for each instance. Include all joins and offsets "
-                            "for these seats only. Adjust existing supports separately with edit_joint without together."}
+                            "for these seats only. Adjust existing supports separately with edit_joint."}
 
         if not group or group.get("missing"):
             raise ServiceError("Finish collect_group with every part and the same intent before placing")
@@ -744,13 +734,10 @@ class AppController(QObject):
                                          args.get("joints") or {}, extras)
         for name, way in ways.items():
             tasks.note_way(tid, [out["placed_by"][name]], way)
-        contents = group_contents(group["parts"], service.assembly, tasks.uses(tid))
-        tasks.note_group(tid, {"intent": intent, "parts": group["parts"], "contents": contents, "fitted": True,
-                               "mates": out["mates"]})
-        return {**out, "intent": intent, "contents": contents, "components": replacements,
+        tasks.note_plan(tid, {"parts": group["parts"]})
+        return {**out, "intent": intent, "components": replacements,
                 "removed_mocks": sorted(replacements.keys() - extras.keys()),
-                "review": "Give every removed mock and added component a note and why, plus one assembly note. "
-                          "If a joint needs correction, omit together. Gusset retains the fitted group."}
+                "review": "Give every removed mock and added component a note and why, plus one assembly note."}
 
     def _call_service(self, tool: str, args: dict[str, Any], service: ProjectService, agent: str | None = None) -> Any:
         tasks = self.tasks

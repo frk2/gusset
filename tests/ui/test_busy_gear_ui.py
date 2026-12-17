@@ -37,7 +37,7 @@ def test_gears_turn_while_kernel_or_agent_works_and_go_when_idle(qtbot, demo_pro
     window = open_window(qtbot, demo_project)
     gear, viewer = window.busy_gear, window.viewer
     qtbot.waitUntil(lambda: LOG.running(KERNEL) is None and not gear.turning, timeout=60000)
-    assert not _corner_has(viewer, CURRENT.gear[0]) and not _corner_has(viewer, CURRENT.gear[1])
+    qtbot.waitUntil(lambda: not any(_corner_has(viewer, c) for c in CURRENT.gear), timeout=3000)
 
     # the kernel works: its gear shows after SHOW_AFTER, captioned with the step, and turns
     LOG.set_now(KERNEL, "build demo_bracket › part bracket: meshing")

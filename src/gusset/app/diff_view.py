@@ -243,12 +243,102 @@ def _words() -> QLabel:
     return label
 
 
+def _vendor_name(vendor: str) -> str:
+    """A vendor's own name ("McMaster-Carr"), its id when no addon has it."""
+    try:
+        from ..vendors import registry
+
+        found = registry.get(vendor)
+    except Exception:  # noqa: BLE001 - an addon that fails to load: its id will do
+        found = None
+    return getattr(found, "name", None) or vendor
+
+
+def _n(v: Any) -> str:
+    """A number as the Diff writes it: 1.6, 30, 3.175."""
+    try:
+        return f"{float(v):g}"
+    except (TypeError, ValueError):
+        return str(v)
+
+
+def details_of(provenance: dict[str, Any] | None) -> str:
+    """A part's sizes in short, for its name in the Diff (asked for by Faraz on 2026-12-10: "numerical part details
+    too (m6, length, bore, etc) as part of its name"): a catalog part's own label ("M12 × 30", "12 mm × 400"; a
+    bearing's bore × OD × width too), a STEP's thread and length or its box, a made part's stock ("1.6 mm sheet",
+    "Ø25.4 × 3.175 tube", "Ø12 bar", "85 × 65 × 10 block"); empty when none is known."""
+    prov = provenance or {}
+    lib = prov.get("library") or {}
+    spec = prov.get("spec") or {}
+    text = ""
+    if lib:
+        try:
+            from ..catalog.index import entry_for_library
+
+            entry = entry_for_library(lib)
+            if entry is not None:
+                params = lib.get("params") or {}
+                chosen = {k: v for k, v in params.items() if k in entry.variable}
+                chosen.update({k: v for k, v in (lib.get("options") or {}).items() if k in entry.variable})
+                text = entry.title(chosen)
+                vals = entry.values(chosen)
+                if entry.category == "bearing" and all(vals.get(k) is not None for k in ("bore", "od", "width")):
+                    text = f"{text}, {_n(vals['bore'])} × {_n(vals['od'])} × {_n(vals['width'])}"
+        except Exception:  # noqa: BLE001 - a catalog that does not know it: its own numbers below
+            text = ""
+    thread = str(spec.get("thread") or "")
+    if not text and re.fullmatch(r"M\d+(\.\d+)?", thread) and spec.get("length"):
+        text = f"{thread} × {_n(spec['length'])}"
+    elif not text and isinstance(spec.get("bbox"), list) and len(spec["bbox"]) == 3:
+        text = " × ".join(_n(v) for v in spec["bbox"])
+    elif not text and prov.get("kind") == "made":
+        process = prov.get("process")
+        if process == "sheet_metal" and prov.get("thickness"):
+            text = f"{_n(prov['thickness'])} mm sheet"
+        elif process == "tube" and prov.get("size"):
+            shape = "Ø" if prov.get("profile", "round") == "round" else "□"
+            text = f"{shape}{_n(prov['size'])} × {_n(prov.get('wall'))} tube" if prov.get("wall") else \
+                f"{shape}{_n(prov['size'])} tube"
+        elif process == "turned" and prov.get("bar_diameter"):
+            text = f"Ø{_n(prov['bar_diameter'])} bar"
+        elif process == "machined" and isinstance(prov.get("stock"), list) and len(prov["stock"]) == 3:
+            text = " × ".join(_n(v) for v in prov["stock"]) + " block"
+    if not text and prov.get("kind") == "bought":  # a vendor's own words: "M6 x 1 mm Thread, 20 mm Long"
+        words = " ".join(str(prov.get("description") or "").split())
+        found = re.search(r"\bM(\d+(?:\.\d+)?)\b", words)
+        long = re.search(r"(\d+(?:\.\d+)?) mm Long", words)
+        text = " × ".join(x for x in (f"M{found.group(1)}" if found else "", long.group(1) if long else "") if x)
+    return text.replace(" x ", " × ").strip()
+
+
+def made_by(provenance: dict[str, Any] | None) -> str:
+    """Who makes or sells a part, for the Diff (asked for by Faraz on 2026-12-10: "and the vendor or maker of the
+    part"): a made part's maker and material ("OSH Cut · 6063-T52"), a bought part's vendor and part number
+    ("McMaster-Carr 91251A540"; a catalog part: who it is ordered from), a STEP of the user's own, a mock's "Mock: not
+    decided"; empty when none is known."""
+    prov = provenance or {}
+    kind = prov.get("kind")
+    if kind == "mock":
+        return "Mock: source not decided"
+    if kind in ("made", "modified"):
+        maker = prov.get("maker_name") or prov.get("maker") or ""
+        return " · ".join(x for x in (str(maker), str(prov.get("material") or "")) if x)
+    if kind == "bought":
+        vendor = str(prov.get("vendor") or "")
+        if vendor == "library":
+            order = ((prov.get("library") or {}).get("order_as") or {}).get("vendor")
+            return f"Catalog part · from {_vendor_name(order)}" if order else "Catalog part"
+        if vendor == "own":
+            return "Your own STEP"
+        return f"{_vendor_name(vendor)} {prov.get('part_number') or ''}".strip()
+    return ""
+
+
 class _Member(QPushButton):
     """One part or assembly edit, with its own fly-in independent of the group."""
 
     def __init__(self, child, thumbs, picked):
         from . import look
-        from .incoming import details_of, made_by
 
         super().__init__(objectName="diffMember")
         self.key = child["key"]
@@ -407,9 +497,11 @@ class DiffList(QFrame):
                 self.parents[button.key] = it["key"]
                 row.members.append(button)
                 row.layout().addWidget(button)
+                # The list is already visible on a live refresh. Qt otherwise waits
+                # until the next event to show new children and omits their height.
+                button.show()
             for v in list(remaining):
-                if v["label"] in (it.get("intent"), it.get("reason")) or any(
-                        g["intent"] == it.get("intent") for g in v.get("join_groups", [])):
+                if v["label"] == it.get("reason"):
                     if v.get("text") and v["text"] != it.get("reason"):
                         row.description.setText(_wrap(v["text"]))
                         row.description.show()

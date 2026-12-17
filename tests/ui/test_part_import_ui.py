@@ -333,9 +333,8 @@ def test_import_made_step_routes_into_review(qtbot, plate_project, my_library, s
     assert all(p["changes"][0]["why"] for p in calls[-1]["result"]["parts"])
 
     additions = review_buttons(w.agent)["taskdiff"]
-    assert additions.text() == "Diff"  # an open task's additions, in its Diff (its scratchpad)
-    additions.click()
-    qtbot.waitUntil(lambda: w.diff is not None, timeout=60000)  # the Diff compares what the task staged
+    # Diff opened during import. The proposal updates that same view without another click.
+    qtbot.waitUntil(lambda: w.diff is not None and w.diff["spec"].get("proposed") is True, timeout=60000)
     assert additions.text() == "Hide diff" and additions.isChecked()  # while it shows, the button hides it
     assert w.diff["scope"] == "task" and w.diff["mode"] == "after" and w.diff.get("scratch")
     assert "additions · proposed" in w.diff_bar.title.text()

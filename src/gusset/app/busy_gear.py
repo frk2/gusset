@@ -51,7 +51,7 @@ CAPTION_GAP = 8.0
 
 def band() -> tuple[float, float]:
     """How far the gears reach up from the view's bottom edge (logical pixels): the kernel's gear's lowest tooth tip,
-    and the agent's gear's highest when the two mesh. The guided assembly's bubble (app/incoming.py) spans the same."""
+    and the agent's gear's highest when the two mesh."""
     kernel_r, agent_r = (KERNEL_TEETH / 2 + 1) * MODULE, (AGENT_TEETH / 2 + 1) * MODULE
     mesh = MODULE * (KERNEL_TEETH + AGENT_TEETH) / 2 * math.sin(MESH_AT)
     return ANCHOR[1] - kernel_r, ANCHOR[1] + mesh + agent_r

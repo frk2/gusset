@@ -29,7 +29,7 @@ from .scene import items_from_results, prepare_scene
 from .staged import WAY_TOOLS, needs_way, way_keys
 
 AGENT_TOOLS = ("list_project", "read_part", "new_part", "edit_part", "regen", "dfm", "export", "materials",
-               "define_material", "list_assembly", "joint_frames", "add_component", "add_joint", "edit_joint",
+               "define_material", "list_assembly", "measure", "joint_frames", "add_component", "add_joint", "edit_joint",
                "set_joint_value", "remove", "fasten", "check_assembly", "add_dimension", "add_constraint",
                "set_dimension", "rename_annotation", "rename_datum", "remove_datum", "add_reference",
                "add_polyline",

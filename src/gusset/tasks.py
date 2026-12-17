@@ -82,7 +82,7 @@ STATUSES = (*OPEN, "applied", "undone", "reverted", "rejected", "failed")
 # Agent tools that only read the project (or act outside its files). Every other tool changes the
 # project, so its first call in a turn opens a task.
 READ_TOOLS = frozenset({
-    "list_project", "get_selection", "read_part", "regen", "dfm", "materials", "list_assembly",
+    "list_project", "get_selection", "read_part", "regen", "dfm", "materials", "list_assembly", "measure",
     "joint_frames", "check_assembly", "bridge_context", "propose_bridge", "history", "catalog_search",
     "my_library", "vendor_lookup", "makers", "compare_makers", "maker_quote", "maker_step", "maker_upload",
     "record_quote", "maker_page", "mocks",

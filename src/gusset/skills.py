@@ -330,6 +330,11 @@ class SkillToolsMixin:
 
         pending = staged(self.root) if getattr(self, "in_task", False) else {}
         if name:
+            # Accept the same qualified names that skills() advertises, without crossing namespaces.
+            prefix, sep, short = name.partition(":")
+            if sep and ((prefix == BUILTIN and short in builtins())
+                        or (prefix == PLUGIN and short not in builtins())):
+                name = short
             if name in pending:
                 p = pending[name]
                 if p is None:

@@ -67,7 +67,7 @@ INSTRUCTIONS = (
 ALIASES = {"history": "history_summary", "versions": "version_timeline"}
 # What the dispatcher may call: it reads the project and hands changes to task agents.
 DISPATCHER_TOOLS = frozenset({
-    "list_project", "get_selection", "read_part", "dfm", "materials", "list_assembly", "joint_frames",
+    "list_project", "get_selection", "read_part", "dfm", "materials", "list_assembly", "measure", "joint_frames",
     "check_assembly", "export_bom", "history", "catalog_search", "catalogs", "my_library", "vendor_lookup", "makers",
     "compare_makers", "maker_stock", "maker_page", "mocks", "render_view", "versions", "part_diff", "get_task",
     "view_markup", "inspect_step_parts", "step_faces", "show_me", "start_task", "message_task", "list_tasks",
@@ -454,13 +454,17 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         return call("list_assembly")
 
     @server.tool(structured_output=True)
-    def joint_frames(component: str) -> dict[str, Any]:
+    def joint_frames(component: str, face_indices: list[int] | None = None,
+                     compact: bool = False) -> dict[str, Any]:
         """Where joints can attach on a component instance (or a part/component): its named frames
         (FRAMES and DATUMS in the part file, [frames] and [datums] of a bought one, each datum marked; library
         parts get them automatically: a bearing's bore, outer, top,
         bottom; a screw's axis, head, tip) and its cylindrical, conical, spherical and largest planar
-        faces, each with its ref ("inst/face/13") and the frame it gives (origin, z)."""
-        return call("joint_frames", component=component)
+        faces, each with its ref ("inst/face/13") and the frame it gives (origin, z). For large models use
+        compact=true for table rows keyed by face index. face_indices=[13,14] inspects just those faces,
+        including smaller planes and free-form faces (no inferred frame for the latter). [] gives named
+        frames only. All coordinates are local to the part."""
+        return call("joint_frames", component=component, face_indices=face_indices, compact=compact)
 
     @server.tool(structured_output=True)
     def add_component(source: str, name: str | None = None, count: int = 1, ground: bool = False,
@@ -611,6 +615,15 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         (colliding components, faces and joint values), the dimensions and constraints, and `redundant`: datums,
         dimensions and constraints that define nothing the rest does not (remove the ones you added)."""
         return call("check_assembly", motion=motion)
+
+    @server.tool(structured_output=True)
+    def measure(queries: list[dict[str, Any]]) -> dict[str, Any]:
+        """Read dimensions at the solved pose without changing the assembly. Batch independent checks, e.g.
+        [{"a":"pin/face/2"}, {"a":"pin/face/3","b":"plate/face/1"}, {"a":"pin/datum/axis","b":"ref:top","kind":"angle"}].
+        Same refs as add_dimension. One ref gives diameter (or length for a reference line), two give distance
+        between points, axes or planes. Optional kind: diameter, radius, length, distance, angle. Returns values
+        (mm or degrees) or individual errors in order. Use add_dimension only for dimensions to keep."""
+        return call("measure", queries=queries)
 
     @server.tool(structured_output=True)
     def add_dimension(name: str, a: Any, b: Any = None, kind: str | None = None, value: float | None = None,

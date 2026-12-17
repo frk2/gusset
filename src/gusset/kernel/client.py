@@ -267,6 +267,9 @@ class KernelClient:
                             after=str(after) if after else None, out=str(out) if out else None, prefix=prefix,
                             faces=list(faces or []))
 
+    def measure(self, project_root: str | Path, queries: list[dict]) -> dict:
+        return self.request("measure", root=str(project_root), queries=queries)
+
     def drag_start(self, project_root: str | Path, instance: str, grab: list[float]) -> dict:
         return self.request("drag_start", root=str(project_root), instance=instance, grab=list(grab))
 

@@ -151,6 +151,13 @@ else.
 
 ## Stage assembly changes
 
+For fit checks, start with `joint_frames(component, compact=True)` in part coordinates.
+Use `face_indices=[...]` for specific faces (including small planes), or `[]` for named frames only.
+Batch exploratory measurements at the solved pose, for example
+`measure(queries=[{"a":"pin/face/2"},{"a":"pin/face/1","b":"plate/face/3"}])`.
+Read each value or error in order. A distance to a cylinder measures to its axis.
+Save only dimensions that define the design. Reserve Show me for views that help the user.
+
 ### Replacing hardware as a set
 
 Treat a whole pivot as one job, including both sides, bearings, bushings, thrust washers, shims, bolt and
@@ -158,7 +165,10 @@ nut. Multiple stationary hosts on the mechanism are fine. Collect the replacemen
 Use the following two calls in place of individual fetch, frame, lock and joint calls.
 
 1. Read `mocks()` once. Use `read_part(name=...)` only for missing detail. Verify vendor numbers and sizes, including any hinted by the mock. Search only for
-   missing or mismatched choices. Check stock combinations for missing sizes: a longer bolt with a spacer
+   missing or mismatched choices. With `catalog_search`, use the returned family title and combine filters
+   in one call. Copy the column and value formats from `filter_examples` or specs. A column headed
+   `Lg., mm` takes `"10"`. Samples can omit sizes. If two searches return the same family, part numbers
+   and total, narrow the filters instead of rewording the query. Check stock combinations for missing sizes: a longer bolt with a spacer
    under its head, or stacked thrust washers to match the clearance and thickness. Include the extra parts in
    the same two calls. Leave truly unavailable parts as mocks and report them. Never substitute an
    incompatible size or machine a bought part without permission. Include **all** verified replacements in

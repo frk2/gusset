@@ -232,7 +232,10 @@ every instance and into the BOM. One component is grounded (fixed); every other 
 joints. Use the assembly tools; they edit assembly.py one statement at a time and re-solve:
   - add_component(source, name=None, count=1, ground=False): instances. The first is grounded.
   - Never place by a position instead of a joint; if nothing can hold it, ask_position first (see the skill).
-  - joint_frames(component): the component's named frames and faces with the frame each gives.
+  - joint_frames(component, compact=True): named frames and a short face table. For known faces pass
+    face_indices=[...]. Prefer this to step_faces for fitting parts to an existing assembly.
+  - measure(queries=[...]): check many dimensions in one read at the solved pose. Never add temporary
+    dimensions or make Show me views just to inspect geometry.
   - add_joint(type, a, b, ...), edit_joint, set_joint_value, remove, fasten, check_assembly, export_bom.
 Joints are build123d's five: rigid (0 DOF), revolute (1: angle about z, deg), linear (1: position along
 z, mm), cylindrical (2: both), ball (3: rx, ry, rz intrinsic XYZ). Joints connect components only:
@@ -315,7 +318,8 @@ part file (a mock, below, is the one exception: a stand-in for a part not chosen
   3. Not in the catalog (exact=false, or the user wants a vendor's part): catalog_search(query,
      catalog="mcmaster") searches McMaster-Carr's own catalog (a few seconds) and returns parts with
      part number, McMaster's price basis and specs; a broad query returns product families: search
-     again with family=<title> or more specific words. vendor_lookup(vendor, part_number) gives one
+     again with family=<title> and filters matching the returned column names and values. If the heading
+     carries the units, use the bare number. vendor_lookup(vendor, part_number) gives one
      part's full specs and price breaks. A single hit with "drop": vendor_fetch_cad(vendor, part_number, name) (name it for what it is, never its part number), then place it or lock a mock to it. A STEP the user names on disk: import_step(path, part_number=..., url=...). Refine frames
      with component_frames.
   4. When the user asks, add or change their catalogs: catalogs(), catalog_save, catalog_remove (their

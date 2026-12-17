@@ -231,6 +231,7 @@ def test_reason_groups_and_member_flights(qtbot, demo_project, fake_cli, evidenc
         label = next(b.text.text() for b in pictures if name in b.text.text())
         assert "McMaster-Carr" in label and f"M5 × {length}" in label
     qtbot.waitUntil(lambda: all(not b.picture.pixmap().isNull() for b in pictures), timeout=10000)
+    assert row.height() >= sum(button.height() for button in row.members) + row.text.height()
     for width in (218, 300):
         panel.setFixedWidth(width)
         qtbot.wait(120)

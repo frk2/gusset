@@ -1636,7 +1636,8 @@ class ViewerCore:
     def _ghost_shape(self, path: str):
         from ..geometry import read_brep
 
-        key = str(path)
+        # A task's live comparison reuses r0 filenames as more edits arrive.
+        key = (self.diff_spec or {}).get("fingerprint", "") + str(path)
         if key not in self._ghost_shapes:
             if len(self._ghost_shapes) > 32:
                 self._ghost_shapes.clear()
@@ -3062,6 +3063,8 @@ class ViewerCore:
         keeps only an empty, closed core."""
         if self.closed:
             return
+        # Make this view current again before OCCT releases its shader resources.
+        self.view.Redraw()
         self.diff_callouts.clear()
         self.markup.close()
         self.context.RemoveAll(False)

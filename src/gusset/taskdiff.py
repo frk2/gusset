@@ -595,8 +595,7 @@ def task_spec(task_dir: Path, task: dict[str, Any], rev: int | None = None) -> d
             b.update(before=old.get("before"), before_placement=old.get("placement"),
                      replaces=old["part"], status="added", removed=None, added=None, additions_only=False)
             old["replaced"] = True
-            b["pins"] = [dict(p, side="added", kind="added") for p in b.get("pins", [])] or [
-                {"label": "?", "point": None, "kind": "added", "text": b["part"]}]
+            b["pins"] = [dict(p, side="added", kind="added") for p in b.get("pins", [])]
     bodies = [b for b in bodies if not b.get("replaced")]
     title = f"{task['id']} rev {r['rev']}"
     return {"task": task["id"], "rev": r["rev"], "title": title, "scope": "task", "bodies": bodies,
@@ -678,6 +677,12 @@ def change_items(spec: dict[str, Any]) -> list[dict[str, Any]]:
                  "box": body.get("box")}
         # A newly created screw and its fastener describe the same purchase. Keep the more
         # specific placement text and the part's saved body, with one click target.
+        if body.get("replaces") and kind == "changed":
+            # A remapped joint belongs to the new instance. Keep the seat delta on its Added row.
+            for other in it["children"]:
+                if other["kind"] == "added" and other["bodies"] == child["bodies"]:
+                    other["text"] += " · " + text
+                    return
         if kind in ("added", "removed") and indices:
             for other in it["children"]:
                 if other["kind"] == kind and other["bodies"] == child["bodies"]:

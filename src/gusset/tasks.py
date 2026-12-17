@@ -1155,7 +1155,7 @@ class TaskManager:
             revision = c["revision"]
             self._number_rest(revision)
             spec = task_spec(d, {"id": task_id, "revisions": [revision], "versions": {}}, 0)
-            spec = dict(spec, staged=True, proposed=False, title=f"{task_id} staged")
+            spec = dict(spec, staged=True, proposed=False, fingerprint=fingerprint, title=f"{task_id} staged")
             self._scratch[task_id] = (key, spec)
             return spec
 

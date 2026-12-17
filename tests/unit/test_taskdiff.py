@@ -273,6 +273,7 @@ def test_an_existing_source_replaces_a_mock_in_the_same_slot(tmp_path):
     body, = spec["bodies"]
     assert body["before_placement"] == at(1) and body["placement"] == at(2)
     assert body["replaces"] == "placeholder"
+    assert all(pin["point"] is not None for pin in body["pins"])  # offscreen renders need real anchors
     children = [c for row in change_items(spec) for c in row["children"]]
     assert [c["kind"] for c in children] == ["added"]
     assert "wheel" in children[0]["text"]

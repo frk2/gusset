@@ -211,6 +211,13 @@ def turns(before, old_scene, event, ways):
                                tuple(new[r] for r in moved.get(name, []) if r in new)))
         elif item.shape is not old[name].shape or item.source in event.get("changed", []):
             result.append(Turn("changed", item, {}, None))
+    # Loose parts being built or edited are displayed beside the assembly.
+    # A component collected as stock only joins when the agent actually fits it.
+    if after and event.get("staged") in {"new_part", "import_part_step", "edit_part", "set_part_geometry"}:
+        loose = {i.name for i in old_scene if not i.instance}
+        for item in event["scene"]:
+            if not item.instance and item.name in event.get("changed", []):
+                result.append(Turn("changed" if item.name in loose else "added", item, {}, None))
     return result
 
 

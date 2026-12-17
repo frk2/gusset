@@ -103,10 +103,10 @@ SOURCE_AREAS = (
     (SKILLS, ("skills.py", "app/skills_dialog.py")),
 )
 TEST_AREAS = {
-    "test_incoming_ui.py": STAGED,  # deletion of the old animation probes
     **{target: (target,) for targets, _ in SOURCE_AREAS for target in targets},
     "test_ui_responsive.py": VIEWPORT,  # no short probe of its own
     "test_readme_screenshots.py": (),  # the README's pictures, taken by hand (GUSSET_README_SHOTS): no probe
+    "test_platform_tour.py": (),  # manual platform screenshots
 }
 # files no UI probe covers: the frozen build's smoke test and the provenance CLI
 NO_PROBES = ("smoke.py", "validate.py")

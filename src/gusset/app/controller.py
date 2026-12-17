@@ -636,7 +636,8 @@ class AppController(QObject):
                         raise ServiceError(str(exc)) from exc
                     finally:
                         tasks.note_drawn(tid)
-                    self._report(self.agentChanged, tid, tool)
+                    if tool == "place_group" or tasks.changed_files(tid):
+                        self._report(self.agentChanged, tid, tool)
                     return out
                 if comes_from in (None, "", []) and needs_way(tool, args):  # decided with Faraz on 2026-12-10
                     raise ServiceError(

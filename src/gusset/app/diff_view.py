@@ -497,6 +497,9 @@ class DiffList(QFrame):
                 self.parents[button.key] = it["key"]
                 row.members.append(button)
                 row.layout().addWidget(button)
+                # The list is already visible on a live refresh. Qt otherwise waits
+                # until the next event to show new children and omits their height.
+                button.show()
             for v in list(remaining):
                 if v["label"] == it.get("reason"):
                     if v.get("text") and v["text"] != it.get("reason"):

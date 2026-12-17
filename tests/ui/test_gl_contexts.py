@@ -22,6 +22,36 @@ ANIMATED = ("<html><body><canvas id=c width=300 height=300></canvas><script>let 
 
 
 @pytest.mark.pr_ui
+@pytest.mark.parametrize("report_first", [False, True])
+def test_close_views_without_an_intervening_redraw(qtbot, monkeypatch, report_first):
+    """Closing the viewport and the hidden report view back to back used to crash removing the second grid.
+    Force the GPU tier on software GL too. Checking NVIDIA's native context lifetime needs a real GPU."""
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+
+    from gusset.app.scene import SceneItem
+    from gusset.app.viewer import OCCViewerWidget
+
+    monkeypatch.setenv("GUSSET_VIEW_QUALITY", "high")
+    viewport, report = OCCViewerWidget(), OCCViewerWidget()
+    report.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    for widget in (viewport, report):
+        qtbot.addWidget(widget)
+        widget.resize(360, 260)
+        widget.show()
+        core = widget.ensure_core()
+        core.set_items([SceneItem("block", "part", "MACHINED", BRepPrimAPI_MakeBox(10, 10, 10).Shape())], fit=True)
+        assert core.ground.shown
+
+    first, last = (report, viewport) if report_first else (viewport, report)
+    first.close()
+    ctx = last.core.view.View().GlWindow().GetGlContext()
+    assert ctx.IsCurrent() and ctx.ShaderManager().IsSameContext(ctx)
+    del ctx  # let OCCT destroy it on close
+    last.close()
+    assert viewport.core is report.core is None
+
+
+@pytest.mark.pr_ui
 def test_occt_calls_release_qts_context(qtbot, plate_project, fake_cli):
     w = open_window(qtbot, plate_project, count=1)
     ctx, surface = QOpenGLContext(), QOffscreenSurface()

@@ -40,8 +40,7 @@ def test_task_diff_lists_full_notes_without_covering_holes(qtbot, demo_project, 
     assert all(w.agent.transcript.viewport().rect().contains(b.geometry())
                for b in review_buttons(w.agent).values())
     capture_window(w, w.viewer, evidence_dir / "numbered-notes-card.png")
-    qtbot.mouseClick(review_buttons(w.agent)["taskdiff"], Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(lambda: w.diff is not None and w.viewer.core.diff_spec is not None, timeout=60000)
+    qtbot.waitUntil(lambda: w.diff is not None and w.diff["spec"].get("proposed") is True, timeout=60000)
     capture_window(w, w.viewer, evidence_dir / "numbered-notes-diff.png")
     body = w.viewer.core.diff_spec["bodies"][0]
     assert sorted((p["label"], p["text"]) for p in body["pins"]) == [
@@ -189,7 +188,7 @@ def test_reason_groups_and_member_flights(qtbot, demo_project, fake_cli, evidenc
 
     from gusset.agent.control import ControlClient, ControlError
     from gusset.service import ServiceError
-    from tests.ui.test_incoming_ui import _call
+    from tests.ui.test_staged_ui import _call
 
     w = open_window(qtbot, demo_project)
     w.resize(1540, 980)
@@ -203,6 +202,9 @@ def test_reason_groups_and_member_flights(qtbot, demo_project, fake_cli, evidenc
     try:
         with pytest.raises(ControlError, match="reason"):
             client.call("remove", name="screw_2", _agent="T-1")
+        for what in ("", "changed", why):
+            with pytest.raises(ControlError, match="what"):
+                client.call("remove", name="screw_2", _agent="T-1", reason=why, what=what)
     finally:
         client.close()
     with pytest.raises(ServiceError, match="reason"):
@@ -215,9 +217,8 @@ def test_reason_groups_and_member_flights(qtbot, demo_project, fake_cli, evidenc
           intent="Secure the bracket", reason=why)
     _call(qtbot, w, "edit_joint", name="shaft_spin", offset=-3, comes_from="above",
           intent="Seat the shaft", reason="Align the shaft with the bearing.")
-    w.show_scratchpad("T-1")
     panel = w.diff_list
-    qtbot.waitUntil(lambda: w.diff is not None and panel.isVisible(), timeout=30000)
+    qtbot.waitUntil(lambda: w.diff is not None and panel.isVisible() and len(panel.items) == 2, timeout=30000)
     assert len(panel.items) == 2, [(it["reason"], it["text"]) for it in panel.items]
     mixed = next(it for it in panel.items if it["reason"] == why)
     assert {m["kind"] for m in mixed["children"]} == {"added", "removed", "changed"}

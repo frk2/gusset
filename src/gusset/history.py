@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 # One tool can commit several transactions. Concurrent tasks and hand edits must not share its purpose.
+stage_what: ContextVar[str] = ContextVar("stage_what", default="")
 stage_reason: ContextVar[str] = ContextVar("stage_reason", default="")
 
 LOG_VERSION = 1
@@ -172,6 +173,11 @@ class History:
         with self._lock:
             return self._load().get("reasons", {})
 
+    def details(self) -> dict[str, str]:
+        """What changed, by the same keys as the purpose, including non-geometric edits."""
+        with self._lock:
+            return self._load().get("details", {})
+
     def _changed_numbers(self, file):
         """Literal sizes introduced or removed by this edit. Never execute a part in the app."""
         def numbers(sha):
@@ -192,15 +198,15 @@ class History:
         from .assembly.source import statements
 
         reasons = doc.setdefault("reasons", {})
-        if action == "undo" and "previous_reasons" in step:
-            for key, previous in step["previous_reasons"].items():
-                if previous:
-                    reasons[key] = previous
-                else:
-                    reasons.pop(key, None)
-            return
-        if action == "redo" and "reason" in step:
-            reasons.update(dict.fromkeys(step["previous_reasons"], step["reason"]))
+        details = doc.setdefault("details", {})
+        if action != "edit" and "previous_reasons" in step:
+            for key, values in (("reasons", reasons), ("details", details)):
+                for name, previous in step.get("previous_" + key, {}).items():
+                    value = previous if action == "undo" else step["reason" if key == "reasons" else "what"]
+                    if value:
+                        values[name] = value
+                    else:
+                        values.pop(name, None)
             return
         # The UI's direct actions have no agent. Use the purpose of the chosen command.
         title = step["title"]
@@ -232,10 +238,14 @@ class History:
             except (ValueError, HistoryError):
                 continue  # a broken old assembly can still be repaired
             keys.update("assembly:" + n for n in a.keys() | b.keys() if a.get(n) != b.get(n))
+        what = stage_what.get() or title
         if action == "edit":
+            step["previous_details"] = {key: details.get(key) for key in sorted(keys)}
+            step["what"] = what
             step["previous_reasons"] = {key: reasons.get(key) for key in sorted(keys)}
             step["reason"] = reason
         reasons.update(dict.fromkeys(keys, reason))
+        details.update(dict.fromkeys(keys, what))
 
     def record(self, title: str, files: dict[str, tuple[bytes | None, bytes | None]], kind: str = "edit",
                info: dict[str, Any] | None = None) -> dict[str, Any] | None:

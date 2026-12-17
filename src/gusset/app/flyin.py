@@ -1,5 +1,5 @@
 """One fly-in for every zoom onto one thing (asked for by Faraz on 2026-12-10: "make this a common zoom method in
-gusset so all zooms/fly in work the same way"): a part joining in the guided assembly (``app/incoming.py``), a
+gusset so all zooms/fly in work the same way"): a part joining in a staged diff (``app/staged.py``), a
 double-click on a model tree row (``MainWindow.focus_row``) and a click on one change of a diff
 (``MainWindow.focus_change``).
 
@@ -22,7 +22,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-ROOM = 0.35  # the room around what a fly-in frames, a share of its size (the guided assembly's join: an iso view
+ROOM = 0.35  # the room around what a fly-in frames, a share of its size (the staged diff's join: an iso view
 # sees a box at its widest)
 MARGIN = 0.08  # the view's edge to spare around that
 SEE_THROUGH = 0.8  # how see-through the bodies in its way turn (asked for by Faraz on 2026-12-10)
@@ -290,7 +290,7 @@ def face_for(core, assembly: dict[str, Any] | None, names: list[str], joint: str
     """Which face a fly-in onto ``names`` (instances) is iso to, and what else it frames:
 
     - ``joint`` (a joint row), or the joint that places the first of ``names`` that one places: the face it joins,
-      seen from the side its part comes in from (``approach``, as the guided assembly showed it joining), framed
+      seen from the side its part comes in from (``approach``, as the staged diff showed it joining), framed
       with the part (``own``) and its target face or edge (``around``);
     - else the largest flat face of ``names``, from the camera's side;
     - else (nothing flat) across their thinnest extent, from the camera's side.

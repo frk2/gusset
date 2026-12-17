@@ -37,7 +37,7 @@ PART_DRAG = ("test_part_drag_ui.py", "test_part_drag_held_ui.py")  # the held on
 TREE_DOF = ("test_tree_dof_ui.py", "test_checks_dof_ui.py")  # the tree, the Checks panel and status bar
 SKILLS = ("test_skills_ui.py",)
 BOM = ("test_bom_ui.py",)  # the BOM tab beside Components
-INCOMING = ("test_incoming_ui.py",)  # an agent's changes as they land, the Incoming row and its flights
+STAGED = ("test_staged_ui.py",)  # an agent's changes as they land, Diff and the viewport
 MODIFIED = ("test_modified_bought_ui.py",)  # a bought part machined to fit: tree badges, panel, Modify…, its card
 TREE_FOCUS = ("test_tree_focus_ui.py",)  # a double-click on a model tree row: fly in to it (app/flyin.py)
 TREE_THUMBS = ("test_tree_thumbs_ui.py",)  # each part's thumbnail beside its name in the model tree
@@ -54,7 +54,7 @@ SOURCE_AREAS = (
                 "provenance.py", "data/__init__.py", "verify/")),
     (VIEWPORT + ANNOTATIONS, ("topology.py",)),
     (VIEWPORT + TASKS, ("service.py", "project.py", "history.py")),
-    (VIEWPORT + DIFF + ANNOTATIONS + THREADS + VISIBILITY + PART_DRAG + INCOMING + TREE_FOCUS, ("app/viewer.py", "app/viewport.py", "app/scene.py", "app/look.py", "app/motion.py", "data/appearance.toml")),
+    (VIEWPORT + DIFF + ANNOTATIONS + THREADS + VISIBILITY + PART_DRAG + STAGED + TREE_FOCUS, ("app/viewer.py", "app/viewport.py", "app/scene.py", "app/look.py", "app/motion.py", "data/appearance.toml")),
     (VIEWPORT + ASSEMBLY + THREADS + WELD_DIFF, ("app/cosmetics.py", "data/welds.toml")),
     (THREADS, ("threads.py",)),
     (VIEWPORT + VENDOR, ("qtenv.py",)),
@@ -98,11 +98,12 @@ SOURCE_AREAS = (
     (STATUS, ("app/status_panel.py",)),
     (STATUS + BUSY_GEAR, ("activity.py",)),
     (BUSY_GEAR, ("app/busy_gear.py",)),
-    (INCOMING + PART_DRAG, ("app/incoming.py",)),
-    (INCOMING + TREE_FOCUS + DIFF, ("app/flyin.py",)),  # the one fly-in: a join, a tree row's, a diff change's
+    (STAGED + PART_DRAG, ("app/staged.py", "app/incoming.py")),
+    (STAGED + TREE_FOCUS + DIFF, ("app/flyin.py",)),  # the one fly-in: a join, a tree row's, a diff change's
     (SKILLS, ("skills.py", "app/skills_dialog.py")),
 )
 TEST_AREAS = {
+    "test_incoming_ui.py": STAGED,  # deletion of the old animation probes
     **{target: (target,) for targets, _ in SOURCE_AREAS for target in targets},
     "test_ui_responsive.py": VIEWPORT,  # no short probe of its own
     "test_readme_screenshots.py": (),  # the README's pictures, taken by hand (GUSSET_README_SHOTS): no probe

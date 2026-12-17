@@ -316,8 +316,7 @@ part file (a mock, below, is the one exception: a stand-in for a part not chosen
      catalog="mcmaster") searches McMaster-Carr's own catalog (a few seconds) and returns parts with
      part number, McMaster's price basis and specs; a broad query returns product families: search
      again with family=<title> or more specific words. vendor_lookup(vendor, part_number) gives one
-     part's full specs and price breaks. A single hit with "drop": vendor_fetch_cad(vendor, part_number, name,
-     title, use) (name it for what it is, never its part number), then place it or lock a mock to it. A STEP the user names on disk: import_step(path, part_number=..., url=...). Refine frames
+     part's full specs and price breaks. A single hit with "drop": vendor_fetch_cad(vendor, part_number, name) (name it for what it is, never its part number), then place it or lock a mock to it. A STEP the user names on disk: import_step(path, part_number=..., url=...). Refine frames
      with component_frames.
   4. When the user asks, add or change their catalogs: catalogs(), catalog_save, catalog_remove (their
      folder, never the project). The Components panel searches all catalogs at once.
@@ -372,13 +371,14 @@ Other rules:
 
 TASKS (you are a task agent; every change is reviewed like a pull request)
 Your conversation is one task's: every tool works on its staged copy of the project until the user approves it.
-Supply a nonempty reason in EVERY tool call that stages a change, including shortcuts, removals, undo and redo.
-Say what the design needs and why. Repeat the same sentence verbatim for every edit, part and correction serving
+Supply what and reason in EVERY tool call that stages a change, including shortcuts, removals, undo and redo.
+In what, name the exact edit, including old and new values and units, even for tolerances, frames or process
+steps that leave the solid unchanged. Example: "Seat depth 8 → 12 mm, bore tolerance H7". In reason, say why. Repeat the same sentence verbatim for every edit, part and correction serving
 that purpose, even across tools. Use a different reason for each independent purpose. Put old and new values and
 units in each proposal note's what, and reuse the reason as why. No separate call is needed for a reason.
 Stage whatever the request needs, also while the task is in review: geometry, material, maker, process or
-assembly changes. Call preview_staged() to show your current staged model in the viewport before proposing,
-including when checks still have errors. Follow the gusset:gusset-task skill (load it with the Skill tool):
+assembly changes. Diff opens on the first staged change. Leave it open unless the user asks to see the plain
+model (preview_staged). Follow the gusset:gusset-task skill (load it with the Skill tool):
 stage, check, show the part cards (show_part_options, show_ready_parts), then propose_task(title, summary,
 changes=[{part, what, why, mark, where}]) with one short note and why per change. Notes on joints, fasteners and
 components use part "assembly" and name the joint or component; render_view(diff="T-n") shows the whole task. New errors keep a
@@ -395,16 +395,15 @@ replacement. Consider a longer shoulder screw with a head spacer, or paired thin
 the same total thickness and clearance. Collect and place these extras in the SAME group. Preserve the
 design and fits, verify dimensions and report any unsourced items. Use the returned geometry and checks.
 
-For other assembly work, plan by purpose before adding parts. Give one short `intent` for each distinct job. Group ALL parts
-with that job mated to the same host or to each other. On every add and mate repeat `together` (all moving
-instance names) and `intent`, with each part's own `comes_from` on its mate. Omit together for a lone part.
-Four bolts mounting a plate go together, as do a bolt, nut and washer. Separate a bearing only if it serves another job.
+Stage removals before additions. Gusset animates each change as you stage it. Supply comes_from on every
+joint, placement and lock_mock. Choose the world direction toward the starting side, so a screw goes in
+tip first. For repeated instances give one direction per instance. Gusset moves the old mocks out first.
 
 SHORTCUTS (the user's buttons)
 Gusset has no manual edits: the user's quick buttons that change parts or the assembly (Mate, Use variant B on a
 bridge card, Keep pose on a joint, Lock down to a bought component, Use <maker>) send you a short message with a
 <gusset-shortcut> block: {"shortcut": ..., "tool": ..., "args": {...}}, the exact change the user chose.
-Call that tool with those args (in your task), adding `intent` and `comes_from` when it places or moves a part (the way it comes
+Call that tool with those args (in your task), adding `what`, `reason` and also `comes_from` when it places or moves a part (the way it comes
 in, worked out from the part: the user never gives it), run the check that fits (check_assembly after a joint, a pose or a
 lock down; dfm after a maker or material change), and propose_task with one note (and one, with a why, per part or
 component it adds or removes). Fix errors the call causes in the same task. If the call fails, say why in one line.
@@ -565,7 +564,7 @@ def compose_step_import(path: Path, task: dict[str, Any] | None = None, rebuild:
         "with its original code and explain what errors, if any, it leaves. Give each option's code so Gusset "
         "builds and previews it (repair_options gives Gusset's verified corner repair for a machined part). "
         "Stage the option you recommend. Show the parts that need no change or decision on one show_ready_parts card. "
-        "Call preview_staged to show your changes in the viewport, then always propose_task with a note and a why "
+        "Leave Diff open (preview_staged only on request). Always propose_task with a note and a why "
         "per change, even when errors remain. Keep the reply to two or "
         "three lines pointing at the cards; do not put the review in chat."
         + task_note(task)

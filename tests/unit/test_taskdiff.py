@@ -256,3 +256,38 @@ def test_change_items_list_every_note_once_in_order_with_its_kind_and_targets(tm
         {"label": "1", "point": [0, 0, 0], "text": "Hole Ø3.4 → Ø5.1", "kind": "changed"},
         {"label": "1", "point": [9, 0, 0], "text": "Hole Ø3.4 → Ø5.1", "kind": "changed"}]})
     assert [(it["label"], it["kind"], len(it["targets"])) for it in one] == [("1", "changed", 2)]
+
+
+def test_an_existing_source_replaces_a_mock_in_the_same_slot(tmp_path):
+    before = {"ok": True, "instances": [inst("roller", "placeholder", at(1))]}
+    after = {"ok": True, "instances": [inst("roller", "wheel", at(2))]}
+    changes = assembly_changes(before, after, touched={"placeholder": "deleted"})
+    added, = changes
+    assert (added["kind"], added["change"]) == ("component", "added")
+    added["bodies"][0]["file"] = "wheel.brep"
+    added.update(pin=2, reason="Support the carriage")
+    rev = {"rev": 1, "parts": [{"name": "placeholder", "status": "deleted", "diff": {"before": "old.brep"}}],
+           "scene": {"before": {"roller": before["instances"][0]}, "after": {"roller": after["instances"][0]}},
+           "assembly": {"changes": changes}}
+    spec = task_spec(tmp_path, {"id": "T-1", "revisions": [rev]})
+    body, = spec["bodies"]
+    assert body["before_placement"] == at(1) and body["placement"] == at(2)
+    assert body["replaces"] == "placeholder"
+    children = [c for row in change_items(spec) for c in row["children"]]
+    assert [c["kind"] for c in children] == ["added"]
+    assert "wheel" in children[0]["text"]
+
+
+def test_non_geometric_edit_uses_staged_detail_or_saved_note(tmp_path):
+    entry = {"name": "pad", "status": "modified", "reason": "Control the fit",
+             "before": {"size": [2, 3, 4]}, "after": {"size": [2, 3, 4]},
+             "diff": {"before": "old.brep", "after": "new.brep", "groups": []}}
+    task = {"id": "T-1", "revisions": [{"rev": 1, "parts": [entry]}]}
+    entry["changes"] = [{"n": 1, "what": "Edge tolerance ±0.2 → ±0.1 mm"}]
+    for key in ("changes", "what"):
+        row, = change_items(task_spec(tmp_path, task))
+        child, = row["children"]
+        assert child["kind"] == "changed"
+        assert "Edge tolerance ±0.2 → ±0.1 mm" in child["text"]
+        if key == "changes":
+            entry["what"] = entry.pop("changes")[0]["what"]

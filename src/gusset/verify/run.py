@@ -165,28 +165,35 @@ def run_pytest(step: str, root: Path, out: Path, extra: list[str], env: dict[str
     xml = out / f"junit-{step}.xml"
     log = out / f"pytest-{step}.log"
     targets = PYTEST_STEPS[step] if ui_targets is None else ui_targets
-    cmd = [sys.executable, "-m", "pytest", *targets, "-q", "-rs", "-p", "no:cacheprovider",
-           f"--junitxml={xml}", *extra]
+    args = ["-q", "-rs", "-p", "no:cacheprovider", *extra]
     if ui_targets is not None:
-        cmd += ["-m", "pr_ui"]
+        args += ["-m", "pr_ui"]
+    cmd = [sys.executable, "-m", "pytest", *targets, *args, f"--junitxml={xml}"]
     t0 = time.perf_counter()
-    proc = subprocess.run(cmd, cwd=root, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    log.write_text(proc.stdout + "\n--- stderr ---\n" + proc.stderr, encoding="utf-8")
+    if ui_targets is not None and sys.platform.startswith("linux"):
+        from .probes import run_probes
+
+        returncode = run_probes(args, targets, root, env, xml, log)
+        stdout = log.read_text(encoding="utf-8", errors="replace")
+    else:
+        proc = subprocess.run(cmd, cwd=root, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        log.write_text(proc.stdout + "\n--- stderr ---\n" + proc.stderr, encoding="utf-8")
+        returncode, stdout = proc.returncode, proc.stdout
     counts = junit_counts(xml)
-    no_tests = proc.returncode == 5 and ui_targets is None
+    no_tests = returncode == 5 and ui_targets is None
     passed = counts["tests"] - counts["failures"] - counts["errors"] - counts["skipped"]
     return {
         "step": step,
         "command": " ".join(cmd[1:]),
-        "ok": proc.returncode == 0 or no_tests,
-        "returncode": proc.returncode,
+        "ok": returncode == 0 or no_tests,
+        "returncode": returncode,
         "seconds": round(time.perf_counter() - t0, 1),
         "passed": passed,
         "failed": counts["failures"] + counts["errors"],
         "skipped": counts["skipped"],
         "cases": counts["cases"],
         "log": log.name,
-        "tail": "\n".join(proc.stdout.strip().splitlines()[-15:]),
+        "tail": "\n".join(stdout.strip().splitlines()[-15:]),
     }
 
 

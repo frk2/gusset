@@ -232,6 +232,7 @@ every instance and into the BOM. One component is grounded (fixed); every other 
 joints. Use the assembly tools; they edit assembly.py one statement at a time and re-solve:
   - add_component(source, name=None, count=1, ground=False): instances. The first is grounded.
   - Never place by a position instead of a joint; if nothing can hold it, ask_position first (see the skill).
+  - Read several related sources with read_part(name=[...]) or skills(name=[...]) in one call.
   - joint_frames(component, compact=True): named frames and a short face table. For known faces pass
     face_indices=[...]. Prefer this to step_faces for fitting parts to an existing assembly.
   - measure(queries=[...]): check many dimensions in one read at the solved pose. Never add temporary

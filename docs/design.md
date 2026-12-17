@@ -2286,7 +2286,9 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   text, opens the folder and removes one. **Built-in skills take precedence:** `skill_save` refuses a built-in's
   name; a folder with one (made by hand, or a built-in added later) is not loaded and Settings → Skills shows it in
   the warning colour with the reason; the prompts tell the agent that Gusset's skills win where the user's
-  disagree. `skills(name=None)` is a read tool (the dispatcher's too). The command line is near Windows' limit,
+  disagree. `skills(name=None)` is a read tool (the dispatcher's too). Skills accept the qualified names
+  shown in the list. Both `skills` and `read_part` accept a list of names for one round trip and return
+  results in order, keeping any errors beside the successful reads. The command line is near Windows' limit,
   so the CLI still gets one `--plugin-dir`: Gusset's plugin, or with user skills a folder of both plugins in
   Gusset's cache folder named by its contents' hash (`agent_plugin_dir`), so a running agent's copy never
   changes; agents started after an approval load the new skill. Without the app the tools write at once.

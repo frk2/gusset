@@ -787,14 +787,11 @@ def _last_solve(root: str):
 def measure(root: str, queries: list[dict]) -> dict[str, Any]:
     """Use the same dimensions as assembly.py, without adding any to the solved model."""
     from ..assembly.annotations import measure_dimension, tolerances
-    from ..assembly.model import Assembly, ref_from
+    from ..assembly.model import ref_from
 
     asm = _last_solve(root)
     state = asm.drag_state
     tol = tolerances()
-    # Assembly.dimension validates arity and recognizes lengths of reference lines.
-    scratch = Assembly()
-    scratch.references = asm.references
     rows = []
     for i, query in enumerate(queries, 1):
         if "error" in query:
@@ -802,7 +799,7 @@ def measure(root: str, queries: list[dict]) -> dict[str, Any]:
             continue
         try:
             refs = [ref_from(r) for r in query["refs"]]
-            dim = scratch.dimension(f"measurement_{i}", *refs, kind=query["kind"])
+            dim = asm.dimension_spec(f"measurement_{i}", *refs, kind=query["kind"])
             result = measure_dimension(dim, state["sources"], asm, state["placements"], tol)
             rows.append({k: result[k] for k in ("kind", "value", "unit", "note", "status", "error") if k in result})
         except (ValueError, TypeError) as exc:

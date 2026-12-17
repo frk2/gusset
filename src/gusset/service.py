@@ -46,6 +46,19 @@ class ServiceError(RuntimeError):
     pass
 
 
+def read_many(names: list[str], read: Callable[[str], dict[str, Any]]) -> dict[str, Any]:
+    """Keep the single-item checks and report missing entries alongside the successful reads."""
+    results = []
+    for name in names:
+        try:
+            if not name:
+                raise ServiceError("expected a name")
+            results.append(read(name))
+        except ServiceError as exc:
+            results.append({"name": name, "error": str(exc)})
+    return {"results": results}
+
+
 def item_summary(item: dict[str, Any]) -> dict[str, Any]:
     """The part of a build result that the agent and the tree need."""
     out: dict[str, Any] = {"name": item["name"], "kind": item["kind"], "ok": item.get("ok", False)}
@@ -228,7 +241,9 @@ class ProjectService(AssemblyToolsMixin, BridgeToolsMixin, CatalogToolsMixin, Ve
                 "part_file_format": PART_TEMPLATE_HINT,
             }
 
-    def read_part(self, name: str) -> dict[str, Any]:
+    def read_part(self, name: str | list[str]) -> dict[str, Any]:
+        if isinstance(name, list):
+            return read_many(name, self.read_part)
         path = self._part_path(name, must_exist=True)
         return {"name": name, "path": str(path), "source": path.read_text(encoding="utf-8")}
 

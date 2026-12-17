@@ -22,6 +22,9 @@ def test_agent_measures_without_staging(qtbot, tmp_path, fake_cli):
     controller = window.controller
     assert "measure" in DISPATCHER_TOOLS and not is_mutating("measure")
     before = (root / "assembly.py").read_bytes()
+    parts = controller.call_tool("read_part", {"name": ["absent", "swingarm"], "_agent": "dispatcher"})
+    assert "no part" in parts["results"][0]["error"]
+    assert parts["results"][1]["source"] == (root / "parts" / "swingarm.py").read_text(encoding="utf-8")
     queries = [
         {"a": "axle/face/1"},
         {"a": "swingarm/datum/centre_plane"},
@@ -43,13 +46,15 @@ def test_agent_measures_without_staging(qtbot, tmp_path, fake_cli):
     # Inspect a task's own solved pose. A reference line's length uses its solved endpoints.
     tid = controller.tasks.start("Inspect an assembly")["id"]
     service = controller.tasks.ensure_open(tid)
-    service.add_reference("guide", "line", "top", near=[[0, 0], [3, 4]])
-    service.add_dimension("span", "ref:guide", value=25)
+    service.add_reference("measurement_1", "line", "top", near=[[0, 0], [3, 4]])
+    service.add_dimension("span", "ref:measurement_1", value=25)
     staged = service.assembly_path.read_bytes()
-    query = {"a": "ref:guide"}
+    history = service.history_summary()
+    query = {"a": "ref:measurement_1"}
     assert controller.call_tool("measure", {"queries": [query], "_agent": tid})["measurements"][0]["value"] == 25
     assert "error" in controller.call_tool("measure", {"queries": [query], "_agent": "dispatcher"})["measurements"][0]
     assert service.assembly_path.read_bytes() == staged
+    assert service.history_summary() == history
 
     full = service.joint_frames("axle")
     assert service.joint_frames("axle", face_indices=[])["frames"] == full["frames"]

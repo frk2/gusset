@@ -240,8 +240,9 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         return call("get_selection")
 
     @server.tool(structured_output=True)
-    def read_part(name: str) -> dict[str, Any]:
-        """Read the source of parts/<name>.py."""
+    def read_part(name: str | list[str]) -> dict[str, Any]:
+        """Read the source of parts/<name>.py. For several parts pass name=["plate","pin"] in one call.
+        A list returns results in order, with an error for each missing part."""
         return call("read_part", name=name)
 
     @server.tool(structured_output=True)
@@ -461,7 +462,8 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         parts get them automatically: a bearing's bore, outer, top,
         bottom; a screw's axis, head, tip) and its cylindrical, conical, spherical and largest planar
         faces, each with its ref ("inst/face/13") and the frame it gives (origin, z). For large models use
-        compact=true for table rows keyed by face index. face_indices=[13,14] inspects just those faces,
+        compact=true for table rows keyed by face index. Omit face_indices to scan, never enumerate every
+        index. face_indices=[13,14] inspects just those faces,
         including smaller planes and free-form faces (no inferred frame for the latter). [] gives named
         frames only. All coordinates are local to the part."""
         return call("joint_frames", component=component, face_indices=face_indices, compact=compact)
@@ -992,10 +994,11 @@ def build_server(backend=None, agent: str | None = None) -> MCPServer:
         return call("catalog_remove", catalog=catalog)
 
     @server.tool(structured_output=True)
-    def skills(name: str | None = None) -> dict[str, Any]:
+    def skills(name: str | list[str] | None = None) -> dict[str, Any]:
         """The agent's skills: Gusset's built-in ones (gusset:*) and the user's own (user:*, in every project, each
         with whether it loads and why not), plus what this task staged; with name, one skill's description and
-        instructions. Gusset's built-in skills take precedence over the user's."""
+        instructions. Pass a list of names to read several in one call, with results in order.
+        Qualified names work as listed. Gusset's built-in skills take precedence over the user's."""
         return call("skills", name=name)
 
     @server.tool(structured_output=True)

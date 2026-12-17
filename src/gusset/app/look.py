@@ -62,8 +62,10 @@ ENV_SIDE = 0.16
 ENV_FACE = 128  # each cube face's size in texels: the studio is smooth, so a small map loses nothing
 ENV_POW2 = {"high": 9, "low": 7}  # baked IBL map size (2^n): sharper reflections on a GPU; small for software GL
 KEY_LIGHT = {"high": 1.1, "low": 1.1}  # camera-relative key light, on top of the environment
-SUN = 1.0  # the overhead light that casts the ground shadow ("high" only)
-SUN_DIR = (0.06, 0.1, -1.0)  # nearly straight down: shadows fall under the parts, as under a softbox
+# Keep the specular peak off horizontal faces in Top, so hovering still lights the face.
+# Compensate for the angle to keep the light falling on the ground (and its shadows) as strong.
+SUN_DIR = (0.6, 1.0, -1.0)
+SUN = math.hypot(*SUN_DIR)
 SHADOW_MAP = 4096
 IBL = 0.8  # under PBR the ambient light scales the image-based lighting
 # Tessellation of curved faces (angle, chordal deviation relative to the body's size). A GPU draws the finer mesh

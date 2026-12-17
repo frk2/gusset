@@ -500,6 +500,9 @@ class ModelTree(QTreeWidget):
         self.row_thumbs: dict[str, str | None] = {}
         self.thumb_pixmaps: dict[str, QPixmap] = {}
         self.itemSelectionChanged.connect(self._on_selection)
+        # A vertical scrollbar can shrink the viewport before the header updates its
+        # stretched name column. Fit against the final section width after layout.
+        header.sectionResized.connect(self._fit, Qt.ConnectionType.QueuedConnection)
 
     def _roots(self) -> tuple[QTreeWidgetItem, ...]:
         return (self.parts_root, self.joints_root, *self._annotation_roots())
@@ -620,10 +623,6 @@ class ModelTree(QTreeWidget):
             next_turn(self._attach_labels)
         else:
             self._fit()
-
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        self._fit()
 
     def refit_text(self) -> None:
         """Rows cache their labels' heights, even when the column width stays the same."""

@@ -80,7 +80,7 @@ def test_focused_change_flies_in_through_the_parts_in_its_way(qtbot, demo_projec
     row = [it["key"] for it in w.diff_list.items].index(groove)
     rect = w.diff_list.list.visualItemRect(w.diff_list.list.item(row))
     qtbot.mouseClick(w.diff_list.list.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
-    assert w.diff["focus"] == groove
+    assert w.diff_list.parents[w.diff["focus"]] == groove
     qtbot.waitUntil(lambda: not w.viewer.gliding, timeout=5000)
     capture_window(w, w.viewer, evidence_dir / "focus-groove.png")
     _iso_to_flat_face(core, "shaft")

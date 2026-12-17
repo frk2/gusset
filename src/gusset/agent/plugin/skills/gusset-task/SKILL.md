@@ -387,7 +387,8 @@ that changes the geometry, ask one short question before you change anything.
 Include `what` and `reason` in **every** call that stages anything, even a shortcut, option, undo, removal or correction.
 Describe the actual edit with before and after values and units, e.g. `what="Finish the bearing bore from
 19.8 mm to 20 H7, depth 10 mm"`. Include tolerances, frame and manufacturing edits even if the shape stays
-the same. For an addition or removal, name the part and its size. Say why the design needs it, for example `reason="Keep the cable clear of the mounting screws."`.
+the same. The part bubble shows `what`. Describe the part, its role, size and how it fits, including relevant
+joints and constraints. For a removal, describe the part that leaves. Say why the design needs it, for example `reason="Keep the cable clear of the mounting screws."`.
 Reuse that exact sentence for all changes with that purpose, including the related parts, joints and fasteners.
 Use a different reason for an independent change. Put the reason in each corresponding proposal note’s `why` and the old and new
 values with units in `what`. No extra call is needed.

@@ -1,7 +1,7 @@
 """The whole-task diff in the app: a task that changes two parts and the assembly (a joint's value, a fastener
 removed) shows its assembly changes on the report with the note numbers; Diff in the Tasks tab shows every
 part the task touched in place, the list of changes beside the viewport and the rest of the assembly dimmed.
-A group shows names for its visible members. A change clicked in the list is shown
+A group replays its parts, removals first. A change clicked in the list is shown
 alone and framed; the diff's view is an ordinary viewport (selection, Measure, Dimension, the reference tools);
 there is no part navigation in the diff; marks pick the diffed parts' faces; the agent's render_view(diff="T-1")
 draws the captions and outlines. Runs against the mock CLI (tests/fake_claude.py)."""
@@ -121,14 +121,14 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
     # 2b. one change alone: the camera glides to frame it, no bubbles, the list says which
     whole = core.camera()
     w.diff_list.list.setCurrentRow(2)  # 3: the knob turned on shaft_spin
-    assert w.diff["focus"] == "3" and core.diff_spec["focus"] == "3"
+    assert w.diff_list.parents[w.diff["focus"]] == "3" and core.diff_spec["focus"] == w.diff["focus"]
     assert not core.diff_callouts.bubbles and core.diff_focus_box is not None
     assert w.diff_list.count.text() == "3 of 4" and w.diff_list.all.isVisible()
     assert core.camera().Scale() < whole.Scale()  # closer in
     capture_window(w, w.viewer, evidence_dir / "task-diff-one-change.png")
     w.diff_list.step(1)
-    assert w.diff["focus"] == "4"
-    w._escape()  # back to every change (Esc again leaves the diff)
+    assert w.diff_list.parents[w.diff["focus"]] == "4"
+    qtbot.keyClick(w.viewer, Qt.Key.Key_Escape)  # back to every change
     assert w.diff["focus"] is None and not core.diff_callouts.pins and not w.diff_list.all.isVisible()
 
     # 2c. the diff's view is an ordinary viewport: a click selects the knob's shown build as the knob; Measure picks it
@@ -184,8 +184,6 @@ def test_whole_task_diff(qtbot, demo_project, fake_cli, evidence_dir):
 @pytest.mark.pr_ui
 def test_reason_groups_and_member_flights(qtbot, demo_project, fake_cli, evidence_dir, monkeypatch):
     """One purpose spanning a part, a removal and a purchase. Another moves a joint."""
-    import os
-
     from gusset.agent.control import ControlClient, ControlError
     from gusset.service import ServiceError
     from tests.ui.test_staged_ui import _call
@@ -227,9 +225,9 @@ def test_reason_groups_and_member_flights(qtbot, demo_project, fake_cli, evidenc
     assert "Ø8.5 → Ø10.5 mm" in row.members[0].text.text()
     pictures = [b for b in row.members if b.image_key]
     assert len(pictures) == len(row.members) == 3
-    for name, length in (("screw_2", 12), ("short_screw", 10)):
+    for name in ("screw_2", "short_screw"):
         label = next(b.text.text() for b in pictures if name in b.text.text())
-        assert "McMaster-Carr" in label and f"M5 × {length}" in label
+        assert label.startswith(f"<b>{name}</b>") and "McMaster-Carr" not in label
     qtbot.waitUntil(lambda: all(not b.picture.pixmap().isNull() for b in pictures), timeout=10000)
     assert row.height() >= sum(button.height() for button in row.members) + row.text.height()
     for width in (218, 300):
@@ -237,36 +235,32 @@ def test_reason_groups_and_member_flights(qtbot, demo_project, fake_cli, evidenc
         qtbot.wait(120)
         panel.grab().save(str(evidence_dir / f"reasons-{width}.png"))
         assert row.text.height() >= row.text.heightForWidth(row.text.width())
-    video = os.environ.get("GUSSET_GUIDE_VIDEO")
-    if video:
-        monkeypatch.setenv("GUSSET_REDUCED_MOTION", "0")
-        qtbot.wait(1000)
     core = w.viewer.core
     assert not core.diff_callouts.pins and "screw_2" not in core.diff_owner.values()
+    monkeypatch.setenv("GUSSET_REDUCED_MOTION", "0")
     qtbot.mouseClick(row.text, Qt.MouseButton.LeftButton)
-    assert {"bracket", "short_screw"} <= set(core.diff_focus_about)
-    assert "screw_2" not in core.diff_focus_about and "screw_2" not in core.diff_owner.values()
-    qtbot.wait(1400 if video else 100)
-    labels = core.diff_callouts
-    assert {b.member for b in labels.balloons} == {"bracket", "short_screw"}
-    for name, point in (("bracket", (0, -16, 18)), ("short_screw", (0, 0, 0))):
-        pos = w.viewer.point_to_widget(name, point)
-        qtbot.mouseMove(w.viewer, pos)
-        qtbot.wait(80)
-        assert [b.member for b in labels.balloons if b.highlighted] == [name], (name, pos, labels.balloons)
-        if video:
-            qtbot.wait(1200)
-    w.viewer.hover_at(2, 2)
-    assert not any(b.highlighted for b in labels.balloons)
-    for name in ("bracket", "screw_2", "short_screw"):
+    play = w.stage_motion
+    assert play.current.kind == "removed"
+    assert [play.current.item.name, *(t.item.name for t in play.queue)] == ["screw_2", "bracket", "short_screw"]
+    assert w.diff_bubble.isVisible() and why in w.diff_bubble.toPlainText()
+    for name in ("bracket", "screw_2", "short_screw", "short_screw"):
         child = next(m for m in mixed["children"] if m["subjects"] == [name])
         button = next(b for b in row.members if b.key == child["key"])
+        previous = play.current
         qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
-        assert not labels.pins
+        assert play.current is not previous and play.current.item.name == name and not play.queue
+        assert not core.diff_callouts.pins
         assert ("screw_2" in core.diff_owner.values()) == (name == "screw_2")
         assert core.diff_focus_about == [name] and core.diff_focus_box is not None
-        if video:
-            qtbot.wait(2000)
+        text = w.diff_bubble.toPlainText()
+        assert text.startswith(name) and why in text and "Joints" in text
+        if name != "bracket":
+            assert "McMaster-Carr" in text and f"M5 × {12 if name == 'screw_2' else 10}" in text
+    qtbot.mouseClick(w.viewer, Qt.MouseButton.MiddleButton)
+    qtbot.waitUntil(lambda: not play.playing, timeout=1000)
+    assert not play.hidden and not play.copies and w.diff_bubble.isVisible()
+    qtbot.mouseClick(panel.all, Qt.MouseButton.LeftButton)
+    assert not w.diff_bubble.isVisible()
     w.close()
 
 

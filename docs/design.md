@@ -1935,14 +1935,18 @@ Every agent conversation belongs to a task. Decided with Faraz on 2026-12-03.
 
 - **Staged changes** (2026-12-16, `app/staged.py`). The first edit opens Diff in the previewed task.
   Further edits refresh it in place. Hide diff stays in effect and work in a background task does not
-  take the viewport. The list groups changes by design reason. The animation follows successive solves.
+  take the viewport. The list groups changes by design reason. Each new or edited part line plays as its comparison arrives.
+  Clicking that line, even after reopening the project, plays the same sequence from the saved builds,
+  joint seats and directions. Clicking a purpose plays its lines in order, departures first. Clicking
+  another part switches immediately. Orbit, pan or zoom cancels the queue at the current camera.
+  A changed part reveals the measured regions as its previous solid fades away.
   A removal moves away from its seat and fades. When a bought part replaces a mock in the same instance,
   the mock leaves first and Before keeps its old placement. Diff lists the bought part as Added.
   All departures in a solve play before arrivals. Each joined part slides in separately, with the camera
   looking isometrically at the seat and obstructions fading. Attached parts travel with their parent.
   The agent supplies `comes_from`, a world vector from the seat toward the starting side (also "+x",
   "-y", "above", "below"), for each placement, including a shortcut and each instance of a repeated mock.
-  Gusset keeps the directions by joint or instance in `ways.json`. New loose geometry and edits appear in
+  Gusset keeps the directions by joint or instance in `ways.json` and snapshots them with each review. New loose geometry and edits appear in
   the comparison. Reduced motion shows the result immediately. Taking the camera ends the animation.
 - **Hardware in two calls.** `collect_group` gathers the bought sources for the whole stack, including
   extra stock parts, and returns frames, seats and joints. A failed download leaves mocks in place.
@@ -2329,10 +2333,12 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   (one `?` row per unexplained change). Each has a bubble in its kind's colour: green added, red removed, amber changed or moved (a resized
   or moved feature, a moved instance, a change of both kinds; apart from the orange accent), grey unexplained. A
   new joint, constraint or dimension is an addition. The task overview leaves the viewport clear of labels.
-  Clicking a purpose or its Show me pill (↑ ↓ step) frames the group and places an arrowless name
-  beside each visible part. Hovering the part highlights its name, even through a transparent neighbor.
-  Clicking an individual part frames it without a label. A removed part appears only when its own
-  row is opened. Material cut from a part still appears in Overlay. Only the focused change is coloured: its added and removed material, the instances it
+  A task lists one line per part instance within each purpose, name first and then a brief change
+  or measured values. Joints and constraints on parts go in the part's description. During playback
+  and until the selection is cleared, a scrollable bubble at the lower left of the window shows
+  the part, number, vendor or maker, specs, description, purpose, joints and constraints when known.
+  Both the purpose and its Show me pill start playback (↑ ↓ step between purposes).
+  A removed part appears when its line plays. Material cut from a part still appears in Overlay. Only the focused change is coloured: its added and removed material, the instances it
   is about tinted by its kind (a joint's, constraint's or dimension's smaller instances, never the frame it is set
   in), the rest in its own finish and the assembly dimmed by the slider. The camera flies in as every fly-in does
   (see "Fly-in", 2026-12-10): as close as a joining part's, iso to the face of what it is about, and the parts in
@@ -2341,7 +2347,7 @@ and the user's quick buttons are shortcuts to the agent, not edits of their own.
   replaced the 50 % see-through of every part around the change, option A decided with Faraz on 2026-12-09.) Every
   part in its way, a part the diff shows as much as the rest of the assembly, wears the same see-through grey (`CONTEXT_FINISH`: dark, rough, not
   metallic), never its own finish: OCCT's PBR adds a metal's reflections of the studio at full strength whatever
-  its transparency, so a steel tube round a bearing hid it as if solid (2026-12-09). The opened row shows its whole note;
+  its transparency, so a steel tube round a bearing hid it as if solid (2026-12-09). The bubble shows the full edit.
   All changes or Esc goes back, Esc again leaves the diff. The diff's view is an ordinary viewport: each build
   the diff shows of an instance takes that instance's place in the scene (`ViewerCore._swap_in`), so selection,
   Mark up, the Dimension and Measure tools and the Point, Axis and Plane tools pick it as that instance, and the

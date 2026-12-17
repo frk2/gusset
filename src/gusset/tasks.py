@@ -45,7 +45,16 @@ from time import sleep
 from typing import Any
 
 from .cosmeticdiff import capture_welds, weld_paths
-from .taskdiff import assembly_changes, group_boxes, group_kind, names_in, number_changes, scene_of, task_spec
+from .taskdiff import (
+    assembly_changes,
+    group_boxes,
+    group_kind,
+    names_in,
+    number_changes,
+    playback_context,
+    scene_of,
+    task_spec,
+)
 
 
 def maker_summary(mid: str, table: dict[str, Any]) -> dict[str, Any]:
@@ -372,7 +381,7 @@ def diff_view(task_dir: Path, entry: dict[str, Any], **extra: Any) -> dict[str, 
     notes = entry.get("changes", [])
     prov = (entry.get("after") or entry.get("before") or {})
     out = {"part": entry["name"], "kind": entry.get("kind", "part"), "pins": [], "groups": [],
-           "status": entry.get("status"), "reason": entry.get("reason"),
+           "status": entry.get("status"), "reason": entry.get("reason"), "what": entry.get("what"),
            "brep_hash": prov.get("brep_hash"), "box": prov.get("box"),
            "provenance": prov.get("provenance") or {k: prov.get(k) for k in ("tag", "maker", "material", "process") if prov.get(k)}, **extra}
     out["why"] = {str(c["n"]): c.get("why") for c in notes if c.get("n")}
@@ -999,10 +1008,12 @@ class TaskManager:
         after_asm = sb.assembly
         asm_changes = self._assembly_changes(task["id"], rev, main, sb, {**touched["parts"],
                                                                             **touched["components"]})
-        placed = {i["placed_by"]: i["name"] for i in (after_asm or {}).get("instances", []) if i.get("placed_by")}
+        placed = {i["placed_by"]: i["name"] for asm in (main.assembly, after_asm)
+                  for i in (asm or {}).get("instances", []) if i.get("placed_by")}
         for change in asm_changes:
             change["reason"] = (reasons.get("assembly:" + change["name"]) or
                                 reasons.get("assembly.py", ""))
+            change["what"] = details.get("assembly:" + change["name"]) or details.get("assembly.py")
             if change["kind"] == "joint" and change["name"] in placed:
                 change["placed"] = placed[change["name"]]
         asm_names = {n for c in asm_changes for n in (c["name"], *c["instances"])}
@@ -1031,7 +1042,9 @@ class TaskManager:
         weld_instances = {n for c in asm_changes for n in c["instances"]}
         weld_instances.update(n for instances in scene.values() for n, i in instances.items()
                               if i["source"] in touched_all)
+
         revision = {
+            "playback": playback_context(assemblies, weld_instances, self.ways(tid)),
             "rev": rev, "when": _now(), "title": (title or task["title"]).strip()[:120],
             "summary": summary.strip() or ("The agent staged these changes but did not describe them."
                                             if auto and not notes else ""), "files": files, "parts": entries,
@@ -1101,7 +1114,12 @@ class TaskManager:
                     centers[name] = [(a + b) / 2.0 for a, b in zip(box["min"], box["max"], strict=False)]
         changes = assembly_changes(main.assembly, sb.assembly, centers, touched)
         d = self.task_dir(task_id)
+        sources = {i["name"]: i["source"] for asm in (main.assembly, sb.assembly)
+                   for i in (asm or {}).get("instances", [])}
         for c in changes:
+            # A relation can change without moving either end. Keep its part details too.
+            c["parts"] = {n: review_body(item) for n in c["instances"]
+                          if (item := sb.results.get(sources.get(n)) or main.results.get(sources.get(n)))}
             for b in c["bodies"]:
                 results = main.results if b["kind"] == "removed" else sb.results
                 if item := results.get(b["source"]):
@@ -1438,6 +1456,7 @@ class TaskManager:
             tmp = d / "ways.json.tmp"
             tmp.write_text(json.dumps(ways, indent=1), encoding="utf-8")
             os.replace(tmp, d / "ways.json")
+            self._scratch.pop(task_id, None)
 
     def ways(self, task_id: str | None) -> dict[str, list[float]]:
         """``note_way``'s directions of a task: joint or instance name -> [x, y, z]."""

@@ -64,9 +64,11 @@ def test_the_task_keeps_the_agents_ways(tmp_path):
 
     tasks = TaskManager.__new__(TaskManager)  # only its ways: no project, no sandbox
     tasks._lock = threading.RLock()
+    tasks._scratch = {"T-1": ("old", {})}
     tasks.is_open = lambda tid: tid == "T-1"
     tasks.task_dir = lambda tid: tmp_path / tid
     tasks.note_way("T-1", ["bolt_in_hole"], (0.0, 0.0, 1.0))
+    assert "T-1" not in tasks._scratch  # the next comparison includes the new direction
     tasks.note_way("T-1", ["axle_spin"], (1.0, 0.0, 0.0))
     tasks.note_way("T-2", ["other"], (1.0, 0.0, 0.0))  # not open: not kept
     assert tasks.ways("T-1") == {"bolt_in_hole": [0.0, 0.0, 1.0], "axle_spin": [1.0, 0.0, 0.0]}
